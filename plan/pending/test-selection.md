@@ -1771,3 +1771,10 @@ tests, and one with a doc change selected 10.
   before it runs, so the map has no run of it.
 - The push of the 3 INET commits was rejected on 2026-11-28: since the other session's change of
   the ruleset that day, the bypass of the required checks works only through a pull request.
+
+The landing of the statistical part (2026-11-28): INET PR #1504 (the user agreed to the pull
+request, because the ruleset takes a bypass only through a pull request since that day) passed
+all its checks and was merged with a rebase at 09:50 UTC: 6bc77359df, 3af487f754 and 1a8c5fe519.
+Its statistical job found no statistical map and ran all 945 tests (934 PASS, 11 expected SKIP)
+in 12 minutes. The first run of "Test map: statistical" (46132388384) started after the landing
+job of 1a8c5fe519; without a map it is a full run.
