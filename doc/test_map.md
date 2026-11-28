@@ -56,7 +56,7 @@ Options:
 - `--update-from FOLDER` — update an old map instead of a run of all tests (see
   below).
 - `--sample FRACTION` — with `--update-from`: also run this part of the runs
-  that the selection does not give, chosen at random.
+  that the selection does not give, chosen test by test at random.
 
 ### Records in several jobs
 
@@ -408,9 +408,14 @@ These tests are always selected:
   `--ignore-environment` gives a warning instead.
 
 `--sample FRACTION` also selects this part of the runs of each kind whose tests
-the selection does not give, chosen at random, and all tests of these runs, with
-the rule V5. The seed is the target commit, so all splits of a run get the same
-sample. The update of a map uses the sample for check V5.
+the selection does not give, with the rule V5. The sample takes random tests
+that the selection does not give, one after the other, until their runs reach
+this part. A test with more runs than the rest of the part goes into the sample
+only as the first test. Then the sample also takes each other test whose runs
+are all in the sample. A chart test has up to 2168 runs: all tests of 5% of the
+runs were almost all charts. The seed is the target
+commit, so all splits of a run get the same sample. The update of a map uses
+the sample for check V5.
 
 ## Limits
 

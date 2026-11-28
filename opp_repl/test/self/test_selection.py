@@ -457,6 +457,29 @@ class SelectionTestCase(unittest.TestCase):
         with self.assertRaises(Exception):
             sample(1.5, "c1")
 
+    def test_the_sample_takes_whole_tests_until_their_runs_reach_the_part(self):
+        from opp_repl.test.test_map.select import KindSelection, _add_sample
+        charts = {"chart:examples/results.anf:1": ["r1", "r2"], "chart:examples/results.anf:2": ["r2", "r3"],
+                  "chart:examples/results.anf:3": ["r3", "r4"], "chart:examples/results.anf:4": ["r1"]}
+        self.test_map.tests["chart"] = charts
+        def sample(fraction, seed, selected=()):
+            kind_selection = KindSelection("chart")
+            kind_selection.selected = {key: [Reason("R2", None, None, None)] for key in selected}
+            _add_sample(kind_selection, self.test_map, fraction, seed)
+            return {key for key, reasons in kind_selection.selected.items() if reasons[-1].rule == "V5"}
+        for fraction in (0.25, 0.5):
+            for seed in range(20):
+                # 1 or 2 of the 4 runs: the first random test with all its runs, then only tests that do not go over the
+                # part, and each test whose runs are in the sample; all tests of a run would be 2 or 3 charts with 3 or 4 runs
+                keys = sample(fraction, str(seed))
+                runs = set().union(*(charts[key] for key in keys))
+                self.assertLessEqual(len(runs), 2)
+                self.assertEqual(keys, {key for key, key_runs in charts.items() if set(key_runs) <= runs})
+                self.assertEqual(sample(fraction, str(seed)), keys)
+        # the runs of a selected test are not in the sample, and a test whose other runs are in the sample is
+        self.assertEqual(sample(1, "c1", selected=["chart:examples/results.anf:3"]),
+                         {"chart:examples/results.anf:1", "chart:examples/results.anf:2", "chart:examples/results.anf:4"})
+
     def add_release_only_block(self, names=[], includes=[]):
         with open(os.path.join(self.map_folder, "release-only.json"), "w") as f:
             json.dump({"blocks": [{"path": "src/a.h", "lines": [2, 4], "names": names, "includes": includes, "inside_function": False, "runs": ["r1"]}]}, f)

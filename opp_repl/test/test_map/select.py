@@ -1513,23 +1513,32 @@ def _warn_about_an_old_map(test_map):
             _logger.warning(f"The test map is {age.days} days old; each push run makes a map, so a newer map can exist, and an old map selects more tests")
 
 def _add_sample(kind_selection, test_map, sample, seed):
-    # check V5 of an update of the map: a random part of the runs whose tests the selection does not
-    # give, and all tests of these runs (at C, if the tests at C are known)
+    # check V5 of an update of the map: random tests that the selection does not give (at C, if the
+    # tests at C are known), one test after the other, until their runs reach the part *sample* of
+    # the runs that no selected test has; then also each other such test whose runs are all in the
+    # sample. A chart test has up to 2168 runs, and all tests of 5% of the runs were almost all
+    # charts. A test with more runs than the rest of the part goes into the sample only as the first
+    # test, so the sample stays near the part.
     if not 0 < sample <= 1:
         raise Exception(f"The sample {sample} is not more than 0 and at most 1")
     kind = kind_selection.kind
     tests_at_target = set(kind_selection.tests) if kind_selection.tests is not None else None
-    run_keys = collections.defaultdict(list)
-    for key, run_ids in test_map.tests.get(kind, {}).items():
-        if tests_at_target is None or key in tests_at_target:
-            for run_id in run_ids:
-                run_keys[run_id].append(key)
-    candidates = sorted(run_id for run_id, keys in run_keys.items() if not any(key in kind_selection.selected for key in keys))
-    count = min(len(candidates), math.ceil(sample * len(candidates)))
-    reason = Reason("V5", None, f"the random sample of {count} of the {len(candidates)} runs that the selection does not give", None)
-    for run_id in random.Random(f"{seed}:{kind}").sample(candidates, count):
-        for key in run_keys[run_id]:
-            kind_selection.selected.setdefault(key, []).append(reason)
+    test_runs = {key: set(run_ids) for key, run_ids in test_map.tests.get(kind, {}).items() if tests_at_target is None or key in tests_at_target}
+    selected_runs = set().union(*(runs for key, runs in test_runs.items() if key in kind_selection.selected))
+    candidates = sorted(key for key, runs in test_runs.items() if key not in kind_selection.selected and runs - selected_runs)
+    candidate_runs = set().union(*(test_runs[key] for key in candidates)) - selected_runs
+    count = min(len(candidate_runs), math.ceil(sample * len(candidate_runs)))
+    sample_runs = set()
+    for key in random.Random(f"{seed}:{kind}").sample(candidates, len(candidates)):
+        if len(sample_runs) >= count:
+            break
+        runs = sample_runs | (test_runs[key] - selected_runs)
+        if not sample_runs or len(runs) <= count:
+            sample_runs = runs
+    sampled = [key for key in candidates if test_runs[key] & sample_runs and test_runs[key] <= sample_runs | selected_runs]
+    reason = Reason("V5", None, f"the random sample of {len(sampled)} tests with {len(sample_runs)} of the {len(candidate_runs)} runs that the selection does not give", None)
+    for key in sampled:
+        kind_selection.selected.setdefault(key, []).append(reason)
 
 def _get_kind_reasons(kind, project, sides, kind_environment):
     """The reasons that select all tests of *kind*: the rules of the kind, its environment, and rule H6 for a
@@ -1565,7 +1574,9 @@ def select_tests(simulation_project=None, changes=WORKTREE, map_folder=None, kin
 
         sample (float or None):
             Also select this part (more than 0, at most 1) of the runs of each kind whose tests the
-            selection does not give, chosen at random, and all tests of these runs, with the rule V5.
+            selection does not give, with the rule V5: random tests, one after the other, until their
+            runs reach this part, and then each other test whose runs are all in the sample. A test
+            with more runs than the rest of the part goes into the sample only as the first test.
             The seed is the target commit, so each split of a run and the update of the map get the
             same sample. Check V5 of an update of the map compares their new records with the old map
             (section 15.6 of the test selection plan).
