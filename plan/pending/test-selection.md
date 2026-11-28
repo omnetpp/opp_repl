@@ -1778,3 +1778,7 @@ all its checks and was merged with a rebase at 09:50 UTC: 6bc77359df, 3af487f754
 Its statistical job found no statistical map and ran all 945 tests (934 PASS, 11 expected SKIP)
 in 12 minutes. The first run of "Test map: statistical" (46132388384) started after the landing
 job of 1a8c5fe519; without a map it is a full run.
+The run passed in all jobs: the two records splits needed 62 and 56 minutes on GitHub, and the job
+`Test map` 2 minutes. The artifact `test-map-statistical` (9.3 MB) is a full map of 1a8c5fe519
+with 944 runs, `changed_files` false, opp_repl eaa8b48 and omnetpp 18aa61f9ad. Since opp_repl
+eaa8b48, the 10 interactive runs end normally in this map.
