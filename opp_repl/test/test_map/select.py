@@ -222,7 +222,8 @@ def _is_inside(lines, start, count):
     return first < start and start + count - 1 < last if count else first <= start < last
 
 def _is_lambda(name):
-    return "::$_" in name or "{lambda(" in name
+    # as llvm-cxxfilt and c++filt write a lambda: inet::f()::$_0, inet::f()::'lambda'(), inet::f()::{lambda()#1}
+    return "::$_" in name or "::'lambda" in name or "{lambda(" in name
 
 def _has_compile_time_body(tokens, function, functions):
     """
@@ -961,7 +962,8 @@ def is_constructor_or_destructor(name):
     """
     True if *name*, the Itanium-mangled name of a function, perhaps after the prefix ``<file>:`` of an
     internal name, is a constructor or a destructor: a component C1, C2, C3, D0, D1 or D2 of its nested
-    name.
+    name. The writer of a map marks such a function with ``constructor_or_destructor``; a map from a
+    machine without a demangler, before opp_repl had the fallback to ``c++filt``, has the mangled names.
     """
     start = name.find("_ZN")
     if start < 0:
@@ -1053,7 +1055,7 @@ def _select_changed_headers(selection, changed_headers):
                     continue
                 emitters = []
             if all(emitter in includers for emitter in emitters):
-                if function["runs"] == "all" and is_constructor_or_destructor(function.get("name") or ""):
+                if function["runs"] == "all" and (function.get("constructor_or_destructor") or is_constructor_or_destructor(function.get("name") or "")):
                     static_objects += 1
                     continue
                 bits |= test_map.bits(function["runs"])

@@ -258,6 +258,39 @@ class WriterTestCase(unittest.TestCase):
         self.assertEqual(functions[1]["runs"], ["r000000002"])
         self.assertNotIn("runs", functions[2])
 
+    def test_a_constructor_or_destructor_has_a_mark_and_its_demangled_name(self):
+        build_tables = dict(self.build_tables, functions=self.build_tables["functions"] + [["_ZN1AC2Ev", "src/a/A.cc", 70, 71], ["_ZN1A1AEv", "src/a/A.cc", 72, 73]])
+        map_folder = os.path.join(self.folder.name, "map-constructor")
+        write_test_map(read_test_map_records([self.records_folder]), build_tables, self.folder.name, map_folder, header={"project": "x"}, tracked_files=set())
+        with open(os.path.join(map_folder, "src/a/A.cc.json")) as f:
+            functions = {tuple(item["lines"]): item for item in __import__("json").load(f)["functions"]}
+        # A::A() is a constructor; the function A() of the namespace A has the same demangled name and no mark
+        self.assertEqual((functions[(70, 71)]["name"], functions[(70, 71)].get("constructor_or_destructor")), ("A::A()", True))
+        self.assertEqual((functions[(72, 73)]["name"], functions[(72, 73)].get("constructor_or_destructor")), ("A::A()", None))
+        self.assertNotIn("constructor_or_destructor", functions[(10, 20)])
+
+    def test_the_demangler_without_llvm_cxxfilt(self):
+        import shutil
+        import unittest.mock
+        from opp_repl.test.test_map.writer import _demangle, get_demangler
+        tools = {name: shutil.which(name) for name in ("c++filt", "llvm-cxxfilt")}
+        if not all(tools.values()):
+            self.skipTest("the test needs c++filt and llvm-cxxfilt")
+        folder = os.path.join(self.folder.name, "bin")
+        os.makedirs(folder)
+        os.symlink(tools["c++filt"], os.path.join(folder, "c++filt"))
+        with unittest.mock.patch.dict(os.environ, {"PATH": folder}):
+            # a runner with clang and binutils, without the package llvm
+            self.assertEqual(get_demangler(), "c++filt")
+            self.assertEqual(_demangle(["_ZN1AC2Ev", "x.cc:_ZN1AD1Ev", "main"]), {"_ZN1AC2Ev": "A::A()", "x.cc:_ZN1AD1Ev": "A::~A()", "main": "main"})
+            for version in ("9", "21"):
+                os.symlink(tools["llvm-cxxfilt"], os.path.join(folder, f"llvm-cxxfilt-{version}"))
+            self.assertEqual(get_demangler(), "llvm-cxxfilt-21")
+        with unittest.mock.patch.dict(os.environ, {"PATH": os.path.join(self.folder.name, "nothing")}):
+            self.assertIsNone(get_demangler())
+            with self.assertRaises(Exception):
+                _demangle(["_ZN1AC2Ev"])
+
     def test_translation_units_and_includes(self):
         self.assertEqual(self.read("src/a/A.cc.json")["tu_runs"], "all")
         self.assertEqual(self.read("src/b/B.cc.json")["tu_runs"], ["r000000001"])

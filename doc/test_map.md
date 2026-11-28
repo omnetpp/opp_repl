@@ -139,7 +139,8 @@ each machine, so its record does not show what a test run uses. With the store
 of simulation-time limits of the project (see [Smoke Tests](smoke_tests.md#the-end-of-a-run)),
 the smoke tests and their records stop at the same event. A run that a CPU-time
 or a real-time limit stopped does not count as a normal end.
-Records need the coverage build (`-m coverage`).
+Records need the coverage build (`-m coverage`). The writer of a map needs a
+demangler: `llvm-cxxfilt`, `llvm-cxxfilt-<version>` or `c++filt` of binutils.
 
 - Each run writes its own profile. After the run, opp_repl merges it into
   `<run id>.profdata` in the profile pool, and writes the functions that ran
@@ -181,7 +182,7 @@ file tells which runs used which part of the source file of the same name:
 
 | Map file | Content |
 | --- | --- |
-| `src/.../Ipv4.cc.json` | `functions`: for each function body, its line range, its name, the runs that ran it and the translation units that emit it (more than 20 as the id of a set); `tu_runs`: the runs that ran a function that the translation unit emits |
+| `src/.../Ipv4.cc.json` | `functions`: for each function body, its line range, its demangled name, the runs that ran it, the translation units that emit it (more than 20 as the id of a set), and `constructor_or_destructor` for a constructor or a destructor (rule R4); `tu_runs`: the runs that ran a function that the translation unit emits |
 | `src/.../Ipv4.h.json` | the functions of the header, and `included_by`: the translation units that include it |
 | `<path>.json` of a file that the own code of a test includes | `test_runs`: the runs of the opp tests and binary tests whose code includes it |
 | `src/.../Ipv4.ned.json` | `types`: for each declared type, the runs that used it (the instantiated types and the types that they refer to) |
@@ -439,6 +440,9 @@ the sample for check V5.
   every run uses, for a reason to select all tests; the shortest run tests it.
   The assumption: a run sees a change of such a function only through the
   state of its object, which the run reads with another function that R4 sees.
+  The writer of the map marks such a function from its mangled name. The
+  demangled name cannot show it: `A::A()` can also be the function `A()` of the
+  namespace `A`.
   It fails for such a constructor that writes a value of the changed header
   into a registry of another translation unit. The checks V4 and V5 measure
   the misses. A function of all runs that is not a constructor or destructor,

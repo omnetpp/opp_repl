@@ -141,14 +141,33 @@ def _dump_lines(obj):
             parts.append(json.dumps(key) + ": " + json.dumps(value, sort_keys=True))
     return "{\n" + ",\n".join(parts) + "\n}\n"
 
+def get_demangler():
+    """
+    Returns the command that demangles the function names of a map: ``llvm-cxxfilt``, then the newest
+    ``llvm-cxxfilt-<version>`` on the ``PATH`` (the package ``llvm-<version>`` of Ubuntu has only that
+    name), then ``c++filt`` of binutils, which each compiler package needs. None if the ``PATH`` has none.
+    """
+    if shutil.which("llvm-cxxfilt"):
+        return "llvm-cxxfilt"
+    versions = []
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        for path in glob.glob(os.path.join(folder, "llvm-cxxfilt-*")):
+            match = re.fullmatch(r"llvm-cxxfilt-(\d+)", os.path.basename(path))
+            if match and os.access(path, os.X_OK):
+                versions.append((int(match.group(1)), os.path.basename(path)))
+    if versions:
+        return max(versions)[1]
+    return "c++filt" if shutil.which("c++filt") else None
+
 def _demangle(names):
+    # the map holds demangled names: the selection reads them (R-NDEBUG, the lambdas), so a map must not
+    # have the mangled names because the machine of its writer has no demangler
     plain = [re.split(r"[;:]", name)[-1] if not name.startswith("_Z") else name for name in names]
-    try:
-        result = subprocess.run(["llvm-cxxfilt"], input="\n".join(plain), capture_output=True, text=True, check=True).stdout.split("\n")
-        return dict(zip(names, result))
-    except (OSError, subprocess.CalledProcessError) as e:
-        _logger.warning(f"Demangling the function names failed, the map has the mangled names: {e}")
-        return {name: name for name in names}
+    demangler = get_demangler()
+    if demangler is None:
+        raise Exception("The test map needs the demangled function names, but the PATH has no llvm-cxxfilt, llvm-cxxfilt-<version> or c++filt")
+    result = subprocess.run([demangler], input="\n".join(plain), capture_output=True, text=True, check=True).stdout.split("\n")
+    return dict(zip(names, result))
 
 # the Python packages that draw the charts of the chart tests: another version can draw another image
 CHART_PYTHON_PACKAGES = ["matplotlib", "numpy", "pandas", "scipy"]
@@ -323,6 +342,7 @@ def write_test_map(records, build_tables, root_folder, output_folder, header=Non
     Returns (dict):
         some numbers of the map, for the log.
     """
+    from opp_repl.test.test_map.select import is_constructor_or_destructor
     start_time = time.time()
     if os.path.exists(output_folder) and os.listdir(output_folder) and not os.path.exists(os.path.join(output_folder, "header.json")):
         raise Exception(f"{output_folder} is not empty and holds no test map (no header.json), so it is not removed")
@@ -353,6 +373,9 @@ def write_test_map(records, build_tables, root_folder, output_folder, header=Non
         items = []
         for (first_line, last_line), entry in sorted(file_entries.items()):
             item = {"lines": [first_line, last_line], "name": demangled[entry["names"][0]][:200]}
+            if is_constructor_or_destructor(entry["names"][0]):
+                # rule R4 needs it, and the demangled name cannot tell A::A() from the function A() of a namespace A
+                item["constructor_or_destructor"] = True
             if len(entry["names"]) > 1:
                 item["instances"] = len(entry["names"])
             if entry["bits"]:

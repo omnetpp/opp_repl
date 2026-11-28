@@ -303,16 +303,28 @@ class SelectionTestCase(unittest.TestCase):
         git(self.root, "add", "src/c.h", "src/c.cc")
         git(self.root, "commit", "-q", "-m", "c")
         self.map_commit = git(self.root, "rev-parse", "HEAD")
-        for path, content in {"src/c.h.json": {"functions": [], "included_by": ["src/c.cc"]},
-                              "src/c.cc.json": {"functions": [{"lines": [2, 2], "name": "_ZN1CC2Ev", "runs": "all"},
-                                                              {"lines": [3, 3], "name": "_Z1kv", "runs": ["r2"]}], "tu_runs": "all"}}.items():
-            with open(os.path.join(self.map_folder, path), "w") as f:
-                json.dump(content, f)
-        self.test_map = TestMap(self.map_folder)
-        runs, selection = self.select({"src/c.h": "#pragma once\nstruct C {\n    C();\n    int y = 0;\n};\n"})
-        # r1 and r2 end normally with the same number of events, so r1 is the shortest run; r3 did not end normally
-        self.assertEqual(runs, {"r1", "r2"})
-        self.assertIn("the shortest run tests them", " ".join(reason.detail for _, reason in selection.entries))
+        # the mark of the writer, the mangled name of a map without a demangler, and a demangled name without the mark,
+        # which can be the function C() of a namespace C
+        for constructor, expected_runs in (({"name": "C::C()", "constructor_or_destructor": True}, {"r1", "r2"}),
+                                           ({"name": "_ZN1CC2Ev"}, {"r1", "r2"}), ({"name": "C::C()"}, {"r1", "r2", "r3"})):
+            for path, content in {"src/c.h.json": {"functions": [], "included_by": ["src/c.cc"]},
+                                  "src/c.cc.json": {"functions": [dict(constructor, lines=[2, 2], runs="all"),
+                                                                  {"lines": [3, 3], "name": "k()", "runs": ["r2"]}], "tu_runs": "all"}}.items():
+                with open(os.path.join(self.map_folder, path), "w") as f:
+                    json.dump(content, f)
+            self.test_map = TestMap(self.map_folder)
+            runs, selection = self.select({"src/c.h": "#pragma once\nstruct C {\n    C();\n    int y = 0;\n};\n"})
+            # r1 and r2 end normally with the same number of events, so r1 is the shortest run; r3 did not end normally
+            self.assertEqual(runs, expected_runs, constructor)
+            self.assertEqual("the shortest run tests them" in " ".join(reason.detail for _, reason in selection.entries), expected_runs == {"r1", "r2"})
+
+    def test_the_names_of_lambdas(self):
+        from opp_repl.test.test_map.select import _is_lambda
+        for name in ("inet::foo()::$_0::operator()() const", "inet::foo()::'lambda'()::operator()() const", "inet::foo()::'lambda0'(int)::operator()(int) const",
+                     "inet::foo()::{lambda()#1}::operator()() const"):
+            self.assertTrue(_is_lambda(name), name)
+        for name in ("inet::Foo::operator()() const", "inet::lambda(int)", "_ZZN4inet3fooEvENKUlvE_clEv"):
+            self.assertFalse(_is_lambda(name), name)
 
     def test_the_names_of_constructors_and_destructors(self):
         for name in ("_ZN4inet3FooC2Ev", "_ZN4inet3FooD0Ev", "_ZN4inet4sctp20SctpHeaderSerializerC2EPKc", "_ZN1AC2IiEET_",
