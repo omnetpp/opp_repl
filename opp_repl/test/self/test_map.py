@@ -104,6 +104,14 @@ class ReduceFileTraceTestCase(unittest.TestCase):
         self.assertEqual(self.reduce(["glob ok $R/src/a/*", "stat ok $R/src/a/data.xml", "open ok $R/src/a/A.ned", "stat fail $R/src/a/package.ned"]),
                          [("lookup", "src/a/package.ned")])
 
+    def test_a_file_of_another_run_that_goes_during_the_walk_is_left_out(self):
+        # the walk lists the result folder of another run, and that run replaces b.sca before the examination
+        self.assertEqual(self.reduce(["chdir ok $R/examples/y/results", "glob ok $R/examples/y/results/*", "stat ok $R/examples/y/results/a.sca",
+                                      "stat fail $R/examples/y/results/b.sca", "chdir ok $R/examples/x", "stat fail $R/examples/y/results/c.sca"]),
+                         [("lookup", "examples/y/results/c.sca")])
+        # a folder of the walk that is not a result folder keeps its failed lookups
+        self.assertEqual(self.reduce(["glob ok $R/examples/y/*", "stat fail $R/examples/y/b.xml"]), [("lookup", "examples/y/b.xml")])
+
     def test_outputs_build_files_and_outside_paths_are_left_out(self):
         self.assertEqual(self.reduce(["write ok $R/examples/x/out.txt", "stat fail $R/examples/x/results/General-#0.elog", "stat ok $R/examples/x/results",
                                       "open ok $R/out/clang-coverage/a.o", "open ok /etc/passwd", "openat ok relative/to/a/descriptor"]), [])

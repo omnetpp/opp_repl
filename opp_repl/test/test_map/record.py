@@ -109,21 +109,34 @@ def reduce_file_trace(lines, root_folder, output_folders=[]):
     - A failed lookup of a broken link (for example ``doc/media`` without the media checkout) is
       left out. A path outside the root, a path in ``out/`` (the build), and an operation relative
       to a directory file descriptor are left out.
+    - The walk also enters the result folders of the other runs, which are below the NED folders,
+      and examines each file that it listed. A run that runs at the same time can replace its file
+      between the listing and the examination, so a failed examination of the walk in a result
+      folder (a folder with the name of one of *output_folders*, default ``results``) is left out.
     """
     root = os.path.join(root_folder, "")
     output_prefixes = tuple(os.path.join(os.path.normpath(folder), "") for folder in output_folders)
+    result_folder_names = {os.path.basename(os.path.normpath(folder)) for folder in output_folders} or {"results"}
     walked = set()
+    # the folder that the walk lists and examines now: from its glob to the next chdir
+    walk_folder = None
     entries = []
     for line in lines:
         parts = line.rstrip("\n").split(" ", 2)
         if len(parts) != 3:
             continue
         op, status, path = parts
+        if op == "chdir":
+            walk_folder = None
         if op in ("openat", "statat", "chdir", "write"):
             continue
         path = os.path.normpath(path)
         if op == "glob":
             walked.add(os.path.dirname(path))
+            walk_folder = os.path.dirname(path)
+        elif status != "ok" and op in ("stat", "access") and walk_folder is not None and os.path.dirname(path) == walk_folder \
+                and os.path.basename(walk_folder) in result_folder_names:
+            continue
         else:
             entries.append((op, status == "ok", path))
     result = set()
