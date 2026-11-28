@@ -1802,7 +1802,9 @@ mode in about 20 minutes on 32 cores, and a map of 4751 runs. A pull request wit
 `Ipv4.cc` selected 203 of the 236 charts, with the checkout of the `media` baseline. The update
 found two defects:
 - The sample took 5% of the runs and all tests of these runs. A chart test has up to 2168 runs, so
-  the sample reached almost all charts, and the update ran all 4752 simulations. The user agreed
+  the sample reached almost all charts: on the map, it took 4680 of the 4751 runs. (The update
+  ran all 4752 simulations, but for another reason, which the second check found: see below. The
+  message of dbaee11 gives the wrong cause.) The user agreed
   that the sample takes tests. Since opp_repl dbaee11, the sample takes random tests, one after the
   other, until their runs reach the part. A test with more runs than the rest of the part goes into
   the sample only as the first test, and each other test whose runs are all in the sample goes in
@@ -1815,6 +1817,20 @@ found two defects:
   opp_repl a6944c0, the map leaves out a failed `stat` or `access` of the walk in a result folder.
   Other failed lookups stay. The defect made maps wider, so no selection missed a test, but check
   V5 of each kind could fail at random.
+
+The second local check (2026-11-29, `jobs2.sh`, opp_repl 3a00134, all four jobs of
+`chart-test-map.yml` again) found the true cause of the full update. The job `Test map` and the
+selection step of `chart-tests.yml` installed opp_repl without `omnetpp/python/requirements.txt`, so
+the header of the map had `null` for `matplotlib` and `scipy`. The records job installs these
+packages, so in each update rule 4.3 found other versions and selected all charts, and the sample
+never applied. In a pull request, the selection step also had `null`, so rule 4.3 could not see a
+new version. In that update, check V5 compared almost all 4751 runs (the selection of the writer
+gave only the tests of rule 4.3) and found no difference, so a6944c0 works. INET PR #1510 now
+installs the requirements in both places. The third check (`jobs3.sh`, opp_repl 8089823, the
+corrected step texts): the header has the versions of the four packages and the marks of the
+constructors; an update with no change ran 216 chart tests with 216 simulations in about 7
+minutes instead of 22, and check V5 passed; the pull request with the change in `Ipv4.cc` again
+selected 203 of 236.
 
 The first updates of the statistical map on GitHub (2026-11-28): the run of fa90659167
 (46164340266) wrote a full map, because the commit changed both statistical workflow files (H6).
