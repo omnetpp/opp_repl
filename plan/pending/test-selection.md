@@ -668,7 +668,9 @@ command lines of fingerprint runs), `measure.py` (times and profiles), `filetrac
     folders and the failed lookups of broken links (for example `doc/media` without the `media`
     checkout). It keeps reads and examinations of files that git tracks, and failed lookups of
     any path in the tree. Rule F2 thus applies only to `opendir` and `O_DIRECTORY` listings, and
-    N2 covers the NED walk.
+    N2 covers the NED walk. Since opp_repl a6944c0 (2026-11-28), the map also drops a failed
+    `stat` or `access` of the walk in a result folder: another run can replace its file between
+    the `glob` and the `stat` (15.7).
   - Sizes:
 
     | Runs | Map files | Text | `tar.gz` | Git pack, first map | Growth for one week | Files changed |
@@ -1340,6 +1342,8 @@ from a `pip install` of git, as in CI. The results:
   - [x] U3: `--sample FRACTION` of the run commands and of `opp_select_tests`. The sample takes
     runs, and all tests of each run, so check V5 compares whole runs. On the fingerprint map of
     1847 runs, `--sample 0.05` adds 93 runs (239 tests), and two selections give the same runs.
+    Since opp_repl dbaee11 (2026-11-28), the sample takes whole tests until their runs reach the
+    part, because of the chart tests (15.7).
   - [x] U4: `doc/test_map.md`: "Update a map", the layout, "In CI" and the sample.
   - [x] U5: INET `get-test-map.sh` (`FULL_ONLY`, `NEED_BUILD_TABLES`, the scheduled runs,
     `run_id`) and `fingerprint-tests.yml` (the update on a push, the full run each night, V4 only
@@ -1691,7 +1695,8 @@ The update, `opp_update_test_map --update-from OLD_MAP`:
 The sample: `--sample FRACTION` of the run commands and of `opp_select_tests` also selects a
 random part of the tests that the selection does not give, with the reason `sample`. The seed is
 the target commit, so each split and the job `test-map` get the same sample. The push run uses 5%
-(about 90 of the 1847 runs), and the replay of the check V5 decides a better value.
+(about 90 of the 1847 runs), and the replay of the check V5 decides a better value. The part is a
+part of the runs, and the sample takes whole tests until their runs reach it (15.7).
 
 The INET workflow:
 
@@ -1782,3 +1787,29 @@ The run passed in all jobs: the two records splits needed 62 and 56 minutes on G
 `Test map` 2 minutes. The artifact `test-map-statistical` (9.3 MB) is a full map of 1a8c5fe519
 with 944 runs, `changed_files` false, opp_repl eaa8b48 and omnetpp 18aa61f9ad. Since opp_repl
 eaa8b48, the 10 interactive runs end normally in this map.
+
+The repair of E2 (2026-11-28): the first local check used one workspace for all jobs, so the
+checkout of the statistics baseline in one job served the select step of another job. On GitHub
+the select step had no baseline, and E2 selected all statistical tests. INET PR #1507 checks out
+the baseline before the select step and before the step `Test map`. It was merged as fa90659167.
+Since then, each job of a local check has a workspace of its own.
+
+The local check of the chart jobs (2026-11-28, `/var/tmp/claude-coverage-build/p5/c13`, a
+workspace for each job): a full run gave 4754 records of 236 charts and 4752 simulations in coverage
+mode in about 20 minutes on 32 cores, and a map of 4751 runs. A pull request with a body change in
+`Ipv4.cc` selected 203 of the 236 charts, with the checkout of the `media` baseline. The update
+found two defects:
+- The sample took 5% of the runs and all tests of these runs. A chart test has up to 2168 runs, so
+  the sample reached almost all charts, and the update ran all 4752 simulations. The user agreed
+  that the sample takes tests. Since opp_repl dbaee11, the sample takes random tests, one after the
+  other, until their runs reach the part. A test with more runs than the rest of the part goes into
+  the sample only as the first test, and each other test whose runs are all in the sample goes in
+  too. On the chart map, 500 seeds gave a median of 215 runs (90% at most 238) and about 181 of the
+  236 charts. A plain sample of 5% of the charts gave a mean of 994 runs, because 14 charts have
+  more than 238 runs. On the fingerprint and statistical maps, the sample keeps 93 and 47 runs.
+- Check V5 failed for 5 runs: their records had a failed lookup of an `.sca` file of another
+  showcase. The NED walk of omnetpp also lists the result folders, and another run replaced the
+  file between the `glob` and the `stat`. The raw traces of 4350 runs had 4 such lines. Since
+  opp_repl a6944c0, the map leaves out a failed `stat` or `access` of the walk in a result folder.
+  Other failed lookups stay. The defect made maps wider, so no selection missed a test, but check
+  V5 of each kind could fail at random.
