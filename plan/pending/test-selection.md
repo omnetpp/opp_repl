@@ -1652,7 +1652,9 @@ Facts:
   line ranges from the function table of the build tables.
 - A map holds, for each function body, its line range, its runs and only the demangled name of
   its first instance (cut at 200 characters). The build tables of the map commit give the mangled
-  names of each line range. They have 3.7 MB as `build-tables.json.gz`.
+  names of each line range. They have 3.7 MB as `build-tables.json.gz`. Since opp_repl 98d47b7
+  (2026-11-28), the writer marks a constructor or a destructor with `constructor_or_destructor`,
+  and it falls back to `llvm-cxxfilt-<version>` and `c++filt` (15.7).
 - The fingerprint map of 1847 runs has 68 MB. The records of the 4751 chart runs of phase 4 have
   500 MB, almost all of it `functions.txt.gz` (about 98 KB for each run).
 - The replay of phase 4 (193 commits of `master`, 4726 fingerprint tests): with the map of the
@@ -1813,3 +1815,27 @@ found two defects:
   opp_repl a6944c0, the map leaves out a failed `stat` or `access` of the walk in a result folder.
   Other failed lookups stay. The defect made maps wider, so no selection missed a test, but check
   V5 of each kind could fail at random.
+
+The first updates of the statistical map on GitHub (2026-11-28): the run of fa90659167
+(46164340266) wrote a full map, because the commit changed both statistical workflow files (H6).
+The runs of cca7bf83a8 (46172902554) and 3139b4b2de (46179305130) wrote updates 1 and 2, and
+check V5 passed in both. Their records jobs needed about 30 and 23 minutes.
+
+A defect that these runs show: the job `Test map` of each map workflow installs `clang` but not
+the package `llvm`, so `llvm-cxxfilt` was missing. Each map from GitHub had the mangled function
+names, with only a warning, and the maps of the local checks had demangled names. The selection
+reads the name in three places, which expected two forms:
+- Rule R-NDEBUG takes the simple name of a demangled name. On the maps from GitHub it never found
+  a release-only block by the name of a changed function (6 blocks have names, for example
+  `getNullable` in `ModuleRefByPar.h`), so it could select too few tests.
+- `_is_lambda` knew only demangled lambdas, so the maps from GitHub examined lambdas for a
+  compile-time body (more tests, not fewer).
+- Rule R4 knew constructors and destructors only by the mangled name, so on the local maps it
+  never skipped them (more tests, not fewer). The measurement of R4 (d) used a map from GitHub.
+
+Since opp_repl 98d47b7, the writer falls back to the newest `llvm-cxxfilt-<version>` on the `PATH`
+and to `c++filt` of binutils, which `clang` needs, and it fails if none is there. It marks a
+constructor or a destructor with `constructor_or_destructor` from the mangled name, because the
+demangled name `A::A()` can also be the function `A()` of the namespace `A`. R4 reads the mark,
+and the mangled name of an older map. The update jobs install the opp_repl commit of their map
+(D9), so the repair comes with the next full map of each kind.
