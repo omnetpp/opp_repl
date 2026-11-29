@@ -318,6 +318,15 @@ class SelectionTestCase(unittest.TestCase):
             self.assertEqual(runs, expected_runs, constructor)
             self.assertEqual("the shortest run tests them" in " ".join(reason.detail for _, reason in selection.entries), expected_runs == {"r1", "r2"})
 
+    def test_the_shortest_run_has_exit_code_0(self):
+        # r1 and r2 end at event 10 and 20; r3 ends at an error in its initialization, with no event number
+        runs = {"r1": dict(run_entry("r1", "One"), end={"event": 10}), "r2": dict(run_entry("r2", "Two"), end={"event": 20}),
+                "r3": dict(run_entry("r3", "Three"), exit_code=1, end={"event": None})}
+        with open(os.path.join(self.map_folder, "runs.json"), "w") as f:
+            json.dump(runs, f)
+        test_map = TestMap(self.map_folder)
+        self.assertEqual(test_map.get_shortest_run(), 1 << test_map.run_ids.index("r1"))
+
     def test_the_names_of_lambdas(self):
         from opp_repl.test.test_map.select import _is_lambda
         for name in ("inet::foo()::$_0::operator()() const", "inet::foo()::'lambda'()::operator()() const", "inet::foo()::'lambda0'(int)::operator()(int) const",

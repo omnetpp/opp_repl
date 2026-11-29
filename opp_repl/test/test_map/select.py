@@ -491,9 +491,13 @@ class TestMap:
         return sum(1 << index for index, run_id in enumerate(self.run_ids) if not self.runs[run_id].get("normal_end", True))
 
     def get_shortest_run(self):
-        """Returns the bit of the run that ended normally with the fewest events, or 0 for a map without one."""
+        """
+        Returns the bit of the run with exit code 0 that ended normally with the fewest events, or 0 for a
+        map without one. A run with another exit code stops early, for example at an error in the
+        initialization, and its end has no event number.
+        """
         events = lambda index: ((self.runs[self.run_ids[index]].get("end") or {}).get("event") or 0, index)
-        normal = [index for index, run_id in enumerate(self.run_ids) if self.runs[run_id].get("normal_end", True)]
+        normal = [index for index, run_id in enumerate(self.run_ids) if self.runs[run_id].get("normal_end", True) and self.runs[run_id].get("exit_code", 0) == 0]
         return 1 << min(normal, key=events) if normal else 0
 
 #

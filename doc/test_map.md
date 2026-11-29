@@ -426,8 +426,8 @@ the sample for check V5.
 - The support library of the opp tests selects all tests of its kind (rule H4,
   v1): its code is not in the build tables.
 - The check whether a config is interactive also starts the simulation, so an
-  interactive config, which the test skips, has a record that did not end
-  normally. The selection always selects it, and the run skips it.
+  interactive config, which the test skips, has a record. The run stops at its
+  prompt for user input with an error, and the record ends normally.
 - The selection is correct if the assumptions of section 4.4 of the plan
   (`plan/pending/test-selection.md`) are true: the tests are deterministic, the
   build mode does not change the path of the code (no undefined behavior), and
@@ -447,12 +447,16 @@ the sample for check V5.
   into a registry of another translation unit. The checks V4 and V5 measure
   the misses. A function of all runs that is not a constructor or destructor,
   for example a registry function, still selects all tests.
-- A run that does not end normally (an exit code other than 0, no profile, or
-  no section chain) has `normal_end` false in `runs.json`. Such a run can have
-  used inputs that the map does not show, for example NED lookups that failed.
-  A run of an interactive config stops with an error at its prompt for user
-  input, and the tests skip it. It stops at the same point each time, so with
-  its profile it ends normally (`interactive` in its record).
+- A run that does not end normally (no profile, no section chain, no NED
+  types, or a CPU-time or real-time limit stopped it) has `normal_end` false in
+  `runs.json`, and the selection always selects it. A run that ends with an
+  error, for example one that a test expects, ends normally: it stops at the
+  same point each time, and the process writes its profile when it exits. A
+  crash writes no profile.
+- A lookup of a name that failed (a NED type, a class, a parameter) is not in
+  the record. A change that adds the name can change the result of the run, but
+  the change is in code or NED that the run did not use. Check V4 of the full
+  runs finds such a miss.
 - The file trace sees the calls of the C library that it replaces. A program
   that makes system calls directly is not traced.
 - The NED type table does not see the NED lookups that failed in a run.
