@@ -304,18 +304,22 @@ class SelectionTestCase(unittest.TestCase):
         git(self.root, "commit", "-q", "-m", "c")
         self.map_commit = git(self.root, "rev-parse", "HEAD")
         # the mark of the writer, the mangled name of a map without a demangler, and a demangled name without the mark,
-        # which can be the function C() of a namespace C
-        for constructor, expected_runs in (({"name": "C::C()", "constructor_or_destructor": True}, {"r1", "r2"}),
-                                           ({"name": "_ZN1CC2Ev"}, {"r1", "r2"}), ({"name": "C::C()"}, {"r1", "r2", "r3"})):
+        # which can be the function C() of a namespace C; a run that did not end normally (r3) can have no records, and
+        # rule 4.3 selects it anyway, but a run that ended normally without the constructor (r2) shows no static object
+        marked = {"name": "C::C()", "constructor_or_destructor": True}
+        for constructor, constructor_runs, expected_runs in ((marked, "all", {"r1", "r2"}), ({"name": "_ZN1CC2Ev"}, "all", {"r1", "r2"}),
+                                                             ({"name": "C::C()"}, "all", {"r1", "r2", "r3"}),
+                                                             (marked, {"except": ["r3"]}, {"r1", "r2"}),
+                                                             (marked, {"except": ["r2"]}, {"r1", "r2", "r3"})):
             for path, content in {"src/c.h.json": {"functions": [], "included_by": ["src/c.cc"]},
-                                  "src/c.cc.json": {"functions": [dict(constructor, lines=[2, 2], runs="all"),
+                                  "src/c.cc.json": {"functions": [dict(constructor, lines=[2, 2], runs=constructor_runs),
                                                                   {"lines": [3, 3], "name": "k()", "runs": ["r2"]}], "tu_runs": "all"}}.items():
                 with open(os.path.join(self.map_folder, path), "w") as f:
                     json.dump(content, f)
             self.test_map = TestMap(self.map_folder)
             runs, selection = self.select({"src/c.h": "#pragma once\nstruct C {\n    C();\n    int y = 0;\n};\n"})
             # r1 and r2 end normally with the same number of events, so r1 is the shortest run; r3 did not end normally
-            self.assertEqual(runs, expected_runs, constructor)
+            self.assertEqual(runs, expected_runs, (constructor, constructor_runs))
             self.assertEqual("the shortest run tests them" in " ".join(reason.detail for _, reason in selection.entries), expected_runs == {"r1", "r2"})
 
     def test_the_shortest_run_has_exit_code_0(self):

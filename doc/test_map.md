@@ -442,6 +442,8 @@ the sample for check V5.
   generated class descriptors, registered serializers and singletons. For a
   changed header, rule R4 does not take such a constructor or destructor, which
   every run uses, for a reason to select all tests; the shortest run tests it.
+  "Every run" here means every run that ended normally: a run that did not, for
+  example a packetdrill test, can have no records, and rule 4.3 selects it.
   The assumption: a run sees a change of such a function only through the
   state of its object, which the run reads with another function that R4 sees.
   The writer of the map marks such a function from its mangled name. The

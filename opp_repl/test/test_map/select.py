@@ -1020,8 +1020,10 @@ def _select_changed_headers(selection, changed_headers):
     A constructor or a destructor that every run of the map uses belongs to a static object, which each
     simulation makes when the library loads, for example a class descriptor, a registered serializer or
     a singleton. Its change can change a run only through the state of that object, which the run reads
-    with another function that this rule still sees, so the rule does not select all runs for it. The
-    shortest run tests these functions, so a crash in them is still found. The assumption fails for such
+    with another function that this rule still sees, so the rule does not select all runs for it. A run
+    that did not end normally can have no records, for example a packetdrill test or a crash, and rule
+    4.3 selects it anyway, so "every run" means every run that ended normally. The shortest run tests
+    these functions, so a crash in them is still found. The assumption fails for such
     a constructor that writes a value of the changed header into a registry of another translation unit;
     the checks V4 and V5 measure the misses.
     """
@@ -1038,6 +1040,7 @@ def _select_changed_headers(selection, changed_headers):
     description = ", ".join(sorted(changed_headers)[:3]) + (f" and {len(changed_headers) - 3} more" if len(changed_headers) > 3 else "")
     rule = "R4" if "R4" in changed_headers.values() else sorted(set(changed_headers.values()))[0]
     static_objects = 0 # the constructors and destructors that every run uses, which the shortest run tests
+    abnormal = test_map.get_abnormal_runs()
     for path, content in test_map.get_all_files().items():
         if not content or not content.get("functions"):
             continue
@@ -1061,7 +1064,7 @@ def _select_changed_headers(selection, changed_headers):
                     continue
                 emitters = []
             if all(emitter in includers for emitter in emitters):
-                if function["runs"] == "all" and (function.get("constructor_or_destructor") or is_constructor_or_destructor(function.get("name") or "")):
+                if (test_map.bits(function["runs"]) | abnormal) == test_map.all and (function.get("constructor_or_destructor") or is_constructor_or_destructor(function.get("name") or "")):
                     static_objects += 1
                     continue
                 bits |= test_map.bits(function["runs"])
