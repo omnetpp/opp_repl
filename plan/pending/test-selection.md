@@ -1100,6 +1100,8 @@ and a check on a real INET map with the scenarios of phase 2.
     a map of these kinds has `"all"`. A trial (`--changes` again with a scratch copy of opp_repl)
     with the exception for a function that all runs except the runs of 4.3 use: no missed test,
     a median of 31%, 3 commits with all tests, and 32% instead of 100% at 170, 148 and 146.
+    The user approved the repair (4b2ad8c). It has no effect on the fingerprint map of 86cb985b6c:
+    its one abnormal run has records, so its 1944 static objects already had `"all"`.
   - The replay uses a map whose commit is near the replayed commits. diff(A,B) grows with the
     distance, and a big diff gives a correct but wide selection, which makes the ratio useless.
 - [x] The mutation sample (V3), once for the fingerprint tests.
