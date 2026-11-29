@@ -1876,3 +1876,15 @@ checks; its chart job ran all 236 tests (225 PASS, 11 expected SKIP) in 33 minut
 map exists yet. It was merged with a rebase: d670166e5d and a3947d6101. The first run of "Test map:
 chart" started after the landing job of a3947d6101; without a map it is a full run, with opp_repl
 4c9abf7.
+
+The first chart map (2026-11-29): the run 46207126724 of "Test map: chart" on a3947d6101 passed.
+The job `Records` needed 2 h 50 min and the job `Test map` 3 min. The header has opp_repl 4c9abf706,
+omnetpp 18aa61f9ad, clang 21.1.8 and the versions of the four chart packages (matplotlib 3.11.2,
+numpy 2.5.5, pandas 3.1.1, scipy 1.18.1). The map has 236 chart tests and 4751 runs, as the local
+full map. All runs ended normally with exit code 0. The `src` files have demangled names and 6158
+marks `constructor_or_destructor`, and the job log has no warning about the demangler, so 98d47b7
+works on GitHub. The build tables keep the mangled names (74624, as in the local map). 14 names stay
+mangled, also in the local map: clang lambdas `$_0` with template arguments, which `llvm-cxxfilt`
+does not decode. `_is_lambda` does not find them, so a hunk inside one of these lambdas can go to
+rule R5 and select all tests. That gives more tests, not fewer. The scratch folders of the local
+checks (c13, d13, d13b and their ten worktrees) are removed; `p5/step.py` and `p5/chart-jobs.sh` stay.
