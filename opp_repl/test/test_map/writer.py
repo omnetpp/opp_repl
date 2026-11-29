@@ -762,7 +762,7 @@ def update_test_map(simulation_project=None, records_folders=None, output_folder
     """
     from opp_repl.simulation.project import get_default_simulation_project
     from opp_repl.test.coverage import merge_coverage_profiles
-    from opp_repl.test.task import MultipleTestTaskResults
+    from opp_repl.test.task import MultipleTestTaskResults, MultipleTestTasks
     from opp_repl.test.test_map.build import make_test_map_build_tables, read_test_map_build_tables, write_test_map_build_tables
     if simulation_project is None:
         simulation_project = get_default_simulation_project()
@@ -778,7 +778,10 @@ def update_test_map(simulation_project=None, records_folders=None, output_folder
             with open(os.path.join(update_from, "header.json")) as f:
                 kwargs = dict(kwargs, changes=f"{json.load(f)['commit']}..HEAD", test_map=os.path.abspath(update_from), **({"sample": sample} if sample else {}))
         results = [run_function(simulation_project=simulation_project, test_map_records=records_folders[0], **dict(kwargs, mode=mode)) for run_function in run_functions]
-        result = results[0] if len(results) == 1 else MultipleTestTaskResults(results=results)
+        # the results of more than one kind have the tasks of the kinds, as run_all_tests groups them, because the
+        # description of the results names them
+        result = results[0] if len(results) == 1 else \
+            MultipleTestTaskResults(multiple_tasks=MultipleTestTasks(tasks=[kind_results.multiple_tasks for kind_results in results], name="test group", concurrent=False), results=results)
     if build_tables_file:
         build_tables = read_test_map_build_tables(build_tables_file)
     else:

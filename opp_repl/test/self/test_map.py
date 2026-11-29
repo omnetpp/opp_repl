@@ -507,6 +507,24 @@ class UpdateTestCase(unittest.TestCase):
         with unittest.mock.patch("opp_repl.test.test_map.select.select_tests", select_tests):
             return get_updated_test_map_records(self.project, self.old_map, records, {}, build_tables or self.build_tables, tracked_files={"examples/x/data.xml"})
 
+    def test_the_results_of_more_than_one_kind(self):
+        import unittest.mock
+        from opp_repl.test.task import MultipleTestTaskResults, MultipleTestTasks
+        from opp_repl.test.test_map import writer
+        def get_run_function(kind):
+            return lambda **kwargs: MultipleTestTaskResults(multiple_tasks=MultipleTestTasks(tasks=[], name=f"{kind} test"), results=[])
+        build_tables_file = os.path.join(self.folder, TEST_MAP_BUILD_TABLES_FILE)
+        write_test_map_build_tables(dict(self.build_tables, version=TEST_MAP_BUILD_TABLES_VERSION), build_tables_file)
+        with unittest.mock.patch.object(writer, "get_test_map_run_function", get_run_function), \
+             unittest.mock.patch.object(writer, "clear_test_map_records", lambda folder: None), \
+             unittest.mock.patch.object(writer, "get_test_map_header", lambda project, mode: {"version": TEST_MAP_VERSION, "project": "x", "commit": self.commit}), \
+             unittest.mock.patch.object(writer, "get_release_only_blocks", lambda project: {}):
+            result = writer.update_test_map(simulation_project=self.project, records_folders=[self.writer.records_folder], output_folder=os.path.join(self.folder, "map"),
+                                            build_tables_file=build_tables_file, kinds=["unit", "module"])
+        # run_tasks_main writes the description of the result into its log, and the result file from to_dict
+        self.assertIn("test group", repr(result))
+        self.assertEqual(len(result.to_dict()["results"]), 2)
+
     def test_a_run_that_the_selection_does_not_give_keeps_its_old_data(self):
         self.selected = {"r000000001"}
         records, _, header, differences = self.update([self.old_records[1]])
