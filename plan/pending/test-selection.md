@@ -1379,7 +1379,11 @@ from a `pip install` of git, as in CI. The results:
     R4 repair and R6 v3): no missed test, a median of 23.5% of the opp tests (37% before the R4
     repair), and 1 of the 16 commits selects all tests (7 before).
   - [ ] INET: the rule `TR-EXPECT-NO-LINE` and its gate, in the pull-request audit (INET plan
-    `plan/pending/tests-no-source-lines.md`).
+    `plan/done/tests-no-source-lines.md`). Written on the local INET branch
+    `topic/tests-no-source-lines` (9de52bcaf6..a3dad48281 on a3947d6101, 4 commits): the gate
+    `check-source-lines.sh` reads 2351 `.test` files in 0.3 s and finds no violation on `master`,
+    the 636 enforcement tests pass, and the 8 series gates pass over the series. It lands through
+    a pull request, which waits for the OK of the user.
 - [x] The push run of the fingerprint tests runs in coverage mode instead of debug mode and saves
   its map as an artifact (D11, 8.4). Each split saves its records, and one more job writes the map
   from them and from the tables of the build. First compare the compile flags of `MODE=debug` and
