@@ -168,7 +168,7 @@ selects). A file belongs to the first class whose rule applies.
 | --- | --- | --- |
 | R1 | Only comments or white space, and no line shift | none |
 | R2 | Inside the body of function f, at A | the tests that ran f (all instantiations) |
-| R3 | A hunk with a line shift (another number of old and new lines), also a code hunk | only the kinds that compare a text output (the opp tests): as R2, for each function below the hunk in the file, because `__LINE__` changes. `__LINE__` goes only into log lines, error messages and the names of static objects (phase 2), so the other kinds do not change |
+| R3 | Removed on 2026-11-29: a hunk with a line shift selected the opp tests of each function below it, because `__LINE__` changes | none; a hunk of only comments and white space is R1 also with a line shift, because no test checks a source line number (the INET rule `TR-EXPECT-NO-LINE`) |
 | R4 | In a `.h` file, outside all function bodies: class definition, declaration, macro, constant, default member value, `#include` | the tests that ran a function f whose emitting TUs all include a changed header. Under the one-definition rule, a TU without a changed header has the same text at both sides, so its copy of f, and so all copies, stay the same. The first version of this rule, the tests of each TU that includes the header, selected all runs for 1983 of 2018 INET headers (phase 2) |
 | R5 | Inside a `constexpr` or `consteval` function, or a function with a deduced return type (`auto` without `->`; not a lambda) | as R4 in a header, R6 in a `.cc` file, because the compiler can evaluate the body, or the callers can change with it, and then no counter shows it |
 | R6 | In a `.cc` file, outside all function bodies: global data, static members, registration macros (`Define_Module`, `Register_Class`, `Register_Serializer`, and other items), `#include`, `using` | all tests that load the library, because the static initialization of each process runs this code |
@@ -1349,7 +1349,7 @@ from a `pip install` of git, as in CI. The results:
     initializer of a static object). The script loads the `inet.opp` of phase 2, which does not
     name the CI files of each kind, so H6 now selects all tests at 61 positions with a workflow
     change; that is a fault of the replay setup, not of the rules.
-- [ ] R3 for the opp kinds. The user asked on 2026-11-29 if the tests that check line numbers
+- [ ] R3 for the opp kinds (opp_repl part done). The user asked on 2026-11-29 if the tests that check line numbers
   can go, because they make the selection less simple, and their use in a test is not clear.
   The facts (INET a3947d6101):
   - No opp test checks a source line number. Of the 2302 `.test` files, with 4688 sections
@@ -1370,11 +1370,16 @@ from a `pip install` of git, as in CI. The results:
     `Ipv4.cc`, and none without R3.
   - So the refinement for phase 6 above is not necessary, and its assumption ("a line number
     reaches a text output only with the name of the file") is wrong for the SCTP lines.
-  - Proposal, which waits for the decision of the user: opp_repl removes R3 and
+  - The design, which the user approved on 2026-11-29: opp_repl removes R3 and
     `LINE_SENSITIVE_KINDS`, so that a hunk of only comments and white space selects nothing, also
     with a line shift. An INET gate in `doc/project/enforcement/` rejects an opp test whose checked
     sections hold a source line number, so that the assumption stays true. The check V4 of the
     nightly full run finds a test that the gate does not see.
+  - [x] opp_repl: R3 and `LINE_SENSITIVE_KINDS` are removed. The replay of the opp kinds (with the
+    R4 repair and R6 v3): no missed test, a median of 23.5% of the opp tests (37% before the R4
+    repair), and 1 of the 16 commits selects all tests (7 before).
+  - [ ] INET: the rule `TR-EXPECT-NO-LINE` and its gate, in the pull-request audit (INET plan
+    `plan/pending/tests-no-source-lines.md`).
 - [x] The push run of the fingerprint tests runs in coverage mode instead of debug mode and saves
   its map as an artifact (D11, 8.4). Each split saves its records, and one more job writes the map
   from them and from the tables of the build. First compare the compile flags of `MODE=debug` and
@@ -1492,9 +1497,10 @@ from a `pip install` of git, as in CI. The results:
     template. `TestMap.get_shortest_run` gives the run that ended normally with the fewest
     events. With only the changes of PR #1502 on the map commit 86cb985b6c, the selection gives
     905 instead of 4726 fingerprint tests: R2 of `computeNumberOfBccEncoders` gives 899 of them.
-- [ ] R3 for the opp tests: select only the tests whose `.test` file names the changed file (a
+- [x] R3 for the opp tests: select only the tests whose `.test` file names the changed file (a
   line number reaches a text output only with the name of the file). Phase 3 measured 296
-  module and 654 protocol tests for a comment in line 1 of `Ipv4.cc`.
+  module and 654 protocol tests for a comment in line 1 of `Ipv4.cc`. Dropped on 2026-11-29:
+  R3 is removed (phase 5), and the SCTP debug lines give a line number with no file name.
 - [ ] H4 v2: the build tables also read the objects of the support libraries of the opp tests,
   so that a change in a support library selects only the tests that ran the changed code.
 - [ ] E3 v2: a moved `media` pin selects only the chart of each changed image, not all charts of

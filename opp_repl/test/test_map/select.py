@@ -48,11 +48,6 @@ HARMLESS_HARNESS_FILES = re.compile(r"(^|/)(doc|plan|\.github)/|\.md$|^opp_repl/
 DEFAULT_CI_FILES = [r"^\.github/workflows/"]
 # the number of reasons that a test keeps for the explanation
 MAX_REASONS = 5
-# The kinds whose expected outcome is a text output, which can hold a line number: __LINE__ goes only
-# into log lines, error messages and the names of static objects, so a line shift (rule R3) changes
-# only these kinds. A fingerprint, a statistical result, a chart, a speed and the end status of a run
-# do not hold these texts.
-LINE_SENSITIVE_KINDS = {"opp", "unit", "module", "packet", "queueing", "protocol"}
 # The kinds without records, whose tests the selection selects all together or not at all. A feature
 # test builds the project with a combination of features and runs the configs of the folders of the
 # feature (v1 rule of section 6): a change of a C++, msg, NED, ini or build file, or of a file that a
@@ -194,7 +189,7 @@ def tokenize_cpp_lines(text):
 
 def get_trivial_hunks(old_tokens, new_tokens, hunks):
     """
-    Returns, for each hunk, True if it changes only comments and white space (rules R1 and R3). If a
+    Returns, for each hunk, True if it changes only comments and white space (rule R1). If a
     line outside the hunks has other tokens at the two sides, an opened comment or literal changed
     the meaning of other lines, and no hunk is trivial.
     """
@@ -985,16 +980,9 @@ def _select_cpp(selection, change, project, changed_headers):
     functions = entry.get("functions", [])
     trivial = get_trivial_hunks(old_tokens, new_tokens, change.hunks)
     for (start, count, new_start, new_count), is_trivial in zip(change.hunks, trivial):
-        if is_trivial and count == new_count:
-            continue
-        end = start + count - 1 if count else start
-        if count != new_count:
-            # __LINE__ changes below the hunk (ASSERT, error messages)
-            below = 0
-            for function in functions:
-                if function["lines"][1] > end:
-                    below |= test_map.bits(function.get("runs"))
-            selection.add(below, "R3", path, f"line {start}: the lines below move")
+        # rule R1, also for a hunk that moves the lines below it: their __LINE__ goes only into a failed
+        # assertion and into some debug log lines, and no test checks a source line number (the INET rule
+        # TR-EXPECT-NO-LINE)
         if is_trivial:
             continue
         containing = [function for function in functions if _is_inside(function["lines"], start, count)]
@@ -1449,11 +1437,11 @@ def select_side(test_map, project, file_changes, side):
             if rule:
                 rules.setdefault(rule, {"runs": 0, "tests": 0, "all": False, "kinds": set()})["headers"] = True
     # the v1 rule of the kinds without records: a file of these classes, or a file that a run used,
-    # whose own rules select something; a line shift (R3) changes only text outputs
+    # whose own rules select something
     for path, status, input_class, rules in selection.files:
-        if (input_class in FEATURE_INPUT_CLASSES and set(rules) - {"R3"}) or (input_class == "data" and set(rules) & {"F1", "F2"}):
+        if (input_class in FEATURE_INPUT_CLASSES and rules) or (input_class == "data" and set(rules) & {"F1", "F2"}):
             for kind in KIND_LEVEL_KINDS:
-                selection.add_kind(kind, "V1", path, f"a {input_class} file with the rules {', '.join(sorted(set(rules) - {'R3'}))}")
+                selection.add_kind(kind, "V1", path, f"a {input_class} file with the rules {', '.join(sorted(rules))}")
     return selection
 
 #
@@ -1741,23 +1729,18 @@ def select_tests(simulation_project=None, changes=WORKTREE, map_folder=None, kin
     if abnormal:
         entries.append((abnormal, Reason("4.3", None, "the run of the map did not end normally", None)))
     everything = [reason for side in sides for reason in side.everything] + ([] if ignore_environment else environment)
-    def get_run_reasons(line_sensitive):
-        run_reasons = collections.defaultdict(list)
-        for bits, reason in entries:
-            if reason.rule == "R3" and not line_sensitive:
-                continue
-            index = 0
-            while bits:
-                if bits & 1:
-                    reasons = run_reasons[index]
-                    if len(reasons) < MAX_REASONS:
-                        reasons.append(reason)
-                bits >>= 1
-                index += 1
-        return run_reasons
+    run_reasons = collections.defaultdict(list)
+    for bits, reason in entries:
+        index = 0
+        while bits:
+            if bits & 1:
+                reasons = run_reasons[index]
+                if len(reasons) < MAX_REASONS:
+                    reasons.append(reason)
+            bits >>= 1
+            index += 1
     result = {}
     for kind in kinds:
-        run_reasons = get_run_reasons(kind in LINE_SENSITIVE_KINDS)
         always = [re.compile(pattern) for pattern in project.test_parameters.get(kind, {}).get("test_selection", {}).get("always", [])]
         kind_reasons = _get_kind_reasons(kind, project, sides, kind_environment)
         kind_selection = KindSelection(kind, tests=_get_test_universe(kind, project, target_side, test_map, changed_paths),
@@ -1800,7 +1783,7 @@ def print_test_selection(test_selection, explain=False, list_tests=True, output_
         print(f"Changed files {side.side}: {len(side.files)}" + (f"; the changed headers select {side.header_bits.bit_count()} runs" if side.header_bits else ""), file=output_stream)
         if explain:
             for path, status, input_class, rules in side.files:
-                parts = [f"{rule} {_describe_note(note)}" + (" (only the tests that compare a text output)" if rule == "R3" else "") for rule, note in rules.items()]
+                parts = [f"{rule} {_describe_note(note)}" for rule, note in rules.items()]
                 print(f"  {path} ({status}, {input_class}): {', '.join(parts) or 'no tests'}", file=output_stream)
     for kind, kind_selection in test_selection.kinds.items():
         selected = test_selection.get_selected_tests(kind)

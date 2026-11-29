@@ -235,9 +235,10 @@ class SelectionTestCase(unittest.TestCase):
         runs, selection = self.select({"src/a.cc": SOURCES["src/a.cc"].replace("return 1;", "return 1; // one")})
         self.assertEqual((runs, selection.everything), (set(), []))
 
-    def test_a_line_shift_is_rule_R3(self):
+    def test_a_comment_that_moves_the_lines_below_it_selects_nothing(self):
+        # no test checks a source line number, so __LINE__ below the hunk changes no result
         runs, selection = self.select({"src/a.cc": SOURCES["src/a.cc"].replace("int g()", "// new\nint g()")})
-        self.assertEqual([reason.rule for _, reason in selection.entries], ["R3"])
+        self.assertEqual((runs, selection.entries, selection.everything), (set(), [], []))
 
     def test_a_change_outside_the_bodies_of_a_source_selects_all(self):
         runs, selection = self.select({"src/a.cc": "#include <vector>\n" + SOURCES["src/a.cc"]})
@@ -256,8 +257,8 @@ class SelectionTestCase(unittest.TestCase):
 
     def test_a_new_function_selects_nothing_by_itself(self):
         runs, selection = self.select({"src/a.cc": SOURCES["src/a.cc"].replace("\nint g()", "\nint k()\n{\n    return 3;\n}\n\nint g()")})
-        # the new lines move g, which only the tests of a text output see (R3)
-        self.assertEqual(({reason.rule for _, reason in selection.entries}, selection.everything), ({"R3"}, []))
+        # the new lines move g, which changes no result
+        self.assertEqual((runs, selection.everything), (set(), []))
 
     def test_a_new_global_variable_selects_all(self):
         runs, selection = self.select({"src/a.cc": SOURCES["src/a.cc"].replace("\nint g()", "\nint counter = 0;\n\nint g()")})

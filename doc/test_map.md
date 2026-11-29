@@ -387,7 +387,7 @@ selection, but not a wrong one.
 
 The feature and validation tests have no records. A change of a C++, msg, NED,
 ini or build file, or of a file that a run of the map used, selects all of them,
-if a rule of the file other than the line shift applies. Other changes, for
+if a rule of the file applies. Other changes, for
 example of comments, select none. A validation run with `--changes` runs all
 validation tests or none.
 
@@ -396,8 +396,9 @@ the map does not. A changed function whose name is in a release-only block, or
 a changed file that such a block includes, also selects the runs of the block.
 
 A C++ change that moves lines changes `__LINE__` below it. `__LINE__` goes only
-into log lines, error messages and the names of static objects. So a moved line
-selects only the tests that compare a text output, the opp tests.
+into a failed assertion, some debug log lines and the names of static objects,
+and no test may check a source line number (in INET, the rule
+`TR-EXPECT-NO-LINE` and its gate). So a moved line selects no test.
 
 These tests are always selected:
 
