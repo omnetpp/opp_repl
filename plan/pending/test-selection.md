@@ -118,8 +118,10 @@ numbers at A, which is what the function table of the map needs.
 ### 4.3 Tests that are always selected
 
 - A test that is not in the map: a new test, a new config, a new run number.
-- A test whose map entry did not end normally (error, crash, time limit). Its inputs can include
-  name lookups that failed, and the map does not record those.
+- A test whose map entry did not end normally (a crash, which writes no profile, or a time limit).
+  A run that ends with an error ends normally if its record is complete (decided 2026-11-29, opp_repl
+  b4b2f88): a lookup of a name that failed is not in a record, but also not in the record of a run
+  with exit code 0, and check V4 of the full runs finds such a miss.
 - A test that is not deterministic: real-time scheduler, emulation, `ExternalProcess`, threads
   (the `OpenMP` feature), and a list in the `test_selection` aspect of `test_parameters`.
 - All tests, if the environment differs from the map: the omnetpp commit, the opp_repl commit, the
@@ -1855,3 +1857,15 @@ constructor or a destructor with `constructor_or_destructor` from the mangled na
 demangled name `A::A()` can also be the function `A()` of the namespace `A`. R4 reads the mark,
 and the mangled name of an older map. The update jobs install the opp_repl commit of their map
 (D9), so the repair comes with the next full map of each kind.
+
+Rule 4.3 and the runs that end with an error (2026-11-29): the user asked why rule 4.3 always
+selects a test whose run ends with an error, because coverage works also then. The only such run of
+the fingerprint map (the 5 Gbps half-duplex run of `ethernet-nonstandardspeed.ini`, an expected
+ERROR) has a complete record: exit code 1, a profile with 8355 functions, among them the check of
+`EthernetCsmaMacPhy` that stops it, 12 NED types and the section chain. It made fingerprint split 0
+build and test in each pull request with fingerprint paths. The reason of 4.3, the failed lookups of
+names, applies also to the runs with exit code 0. The user agreed: since opp_repl b4b2f88, a run with
+another exit code ends normally if its record is complete. A crash and a time limit still give no
+normal end. The field `interactive` of eaa8b48 goes, because only `is_normal_end` read it. R4 takes
+its shortest run only from the runs with exit code 0. The change comes with the next full map of
+each kind (D9).
