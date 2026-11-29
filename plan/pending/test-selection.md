@@ -1349,7 +1349,7 @@ from a `pip install` of git, as in CI. The results:
     initializer of a static object). The script loads the `inet.opp` of phase 2, which does not
     name the CI files of each kind, so H6 now selects all tests at 61 positions with a workflow
     change; that is a fault of the replay setup, not of the rules.
-- [ ] R3 for the opp kinds (opp_repl part done). The user asked on 2026-11-29 if the tests that check line numbers
+- [x] R3 for the opp kinds. The user asked on 2026-11-29 if the tests that check line numbers
   can go, because they make the selection less simple, and their use in a test is not clear.
   The facts (INET a3947d6101):
   - No opp test checks a source line number. Of the 2302 `.test` files, with 4688 sections
@@ -1378,12 +1378,13 @@ from a `pip install` of git, as in CI. The results:
   - [x] opp_repl: R3 and `LINE_SENSITIVE_KINDS` are removed. The replay of the opp kinds (with the
     R4 repair and R6 v3): no missed test, a median of 23.5% of the opp tests (37% before the R4
     repair), and 1 of the 16 commits selects all tests (7 before).
-  - [ ] INET: the rule `TR-EXPECT-NO-LINE` and its gate, in the pull-request audit (INET plan
-    `plan/done/tests-no-source-lines.md`). Written on the local INET branch
-    `topic/tests-no-source-lines` (9de52bcaf6..a3dad48281 on a3947d6101, 4 commits): the gate
-    `check-source-lines.sh` reads 2351 `.test` files in 0.3 s and finds no violation on `master`,
-    the 636 enforcement tests pass, and the 8 series gates pass over the series. It lands through
-    a pull request, which waits for the OK of the user.
+  - [x] INET: the rule `TR-EXPECT-NO-LINE` and its gate, in the pull-request audit (INET plan
+    `plan/done/tests-no-source-lines.md`). The gate `check-source-lines.sh` reads 2351 `.test`
+    files in 0.3 s and finds no violation on `master`, the 636 enforcement tests pass, and the 8
+    series gates pass over the series. PR #1512 landed on 2026-11-29 (rebase, `master`
+    837e2876fa), with all checks green; its own audit used the checker of `master`, which did not
+    have the gate yet, so the gate runs in CI from the next pull request on. The branch and the
+    worktree are removed.
 - [x] The push run of the fingerprint tests runs in coverage mode instead of debug mode and saves
   its map as an artifact (D11, 8.4). Each split saves its records, and one more job writes the map
   from them and from the tables of the build. First compare the compile flags of `MODE=debug` and
