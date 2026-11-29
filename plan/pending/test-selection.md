@@ -1349,6 +1349,32 @@ from a `pip install` of git, as in CI. The results:
     initializer of a static object). The script loads the `inet.opp` of phase 2, which does not
     name the CI files of each kind, so H6 now selects all tests at 61 positions with a workflow
     change; that is a fault of the replay setup, not of the rules.
+- [ ] R3 for the opp kinds. The user asked on 2026-11-29 if the tests that check line numbers
+  can go, because they make the selection less simple, and their use in a test is not clear.
+  The facts (INET a3947d6101):
+  - No opp test checks a source line number. Of the 2302 `.test` files, with 4688 sections
+    `%contains`, `%contains-regex`, `%not-contains` and `%not-contains-regex`, no section has a
+    `<file>.<cc|h|msg|ned>:<digits>`, "at line", "ASSERT", "does not hold" or `__LINE__`. 29
+    files name a source line in their description or in a comment, which no test checks. 5 unit
+    tests give the `__LINE__` of their own code in a `REQUIRE` message; a change of that code is a
+    change of the `.test` file, which selects the test (E6).
+  - `__LINE__` reaches an output only through a failed assertion (the `ASSERT` of omnetpp,
+    `DEBUG_CMP` of `DebugDefs.h`, `CHK`), through 3 `EV_DEBUG` lines of
+    `SctpAssociationUtil.cc` ("at line N", with no file name), and through the debug function of
+    lwip `memp_malloc_fn`. `EV_LOC` has no user. The log prefix directive `%i` of omnetpp (the
+    source line) is in no `cmdenv-log-prefix` of INET.
+  - The cost of R3 in the replay of the opp kinds: 147 of 15817 selected tests (1%), with the
+    same median of 31%, and no missed test without R3, because R2 selects the same truth tests.
+    But a commit that only moves lines (a comment, an empty line) selects with R3 the opp tests of
+    all functions below it, for example 296 module and 654 protocol tests for a comment in
+    `Ipv4.cc`, and none without R3.
+  - So the refinement for phase 6 above is not necessary, and its assumption ("a line number
+    reaches a text output only with the name of the file") is wrong for the SCTP lines.
+  - Proposal, which waits for the decision of the user: opp_repl removes R3 and
+    `LINE_SENSITIVE_KINDS`, so that a hunk of only comments and white space selects nothing, also
+    with a line shift. An INET gate in `doc/project/enforcement/` rejects an opp test whose checked
+    sections hold a source line number, so that the assumption stays true. The check V4 of the
+    nightly full run finds a test that the gate does not see.
 - [x] The push run of the fingerprint tests runs in coverage mode instead of debug mode and saves
   its map as an artifact (D11, 8.4). Each split saves its records, and one more job writes the map
   from them and from the tables of the build. First compare the compile flags of `MODE=debug` and
