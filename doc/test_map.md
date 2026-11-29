@@ -141,6 +141,10 @@ the smoke tests and their records stop at the same event. A run that a CPU-time
 or a real-time limit stopped does not count as a normal end.
 Records need the coverage build (`-m coverage`). The writer of a map needs a
 demangler: `llvm-cxxfilt`, `llvm-cxxfilt-<version>` or `c++filt` of binutils.
+A name that the demangler cannot decode stays mangled. An example is the
+`operator()` template of a clang lambda `$_0` with `auto` parameters, which
+`llvm-cxxfilt` 20 to 23 does not decode. The selection finds such a lambda
+from its mangled name.
 
 - Each run writes its own profile. After the run, opp_repl merges it into
   `<run id>.profdata` in the profile pool, and writes the functions that ran

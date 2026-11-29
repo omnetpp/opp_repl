@@ -222,8 +222,10 @@ def _is_inside(lines, start, count):
     return first < start and start + count - 1 < last if count else first <= start < last
 
 def _is_lambda(name):
-    # as llvm-cxxfilt and c++filt write a lambda: inet::f()::$_0, inet::f()::'lambda'(), inet::f()::{lambda()#1}
-    return "::$_" in name or "::'lambda" in name or "{lambda(" in name
+    # as llvm-cxxfilt and c++filt write a lambda: inet::f()::$_0, inet::f()::'lambda'(), inet::f()::{lambda()#1};
+    # llvm-cxxfilt does not decode the operator() template of a clang lambda $_0 with auto parameters, so its name
+    # stays mangled in the map, with the lambda as the source name 3$_0: _ZZN4inet1fEvENK3$_0clIiEEDaT_
+    return "::$_" in name or "::'lambda" in name or "{lambda(" in name or bool(re.match(r"_Z.*\d\$_\d", name))
 
 def _has_compile_time_body(tokens, function, functions):
     """

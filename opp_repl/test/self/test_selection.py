@@ -330,9 +330,10 @@ class SelectionTestCase(unittest.TestCase):
     def test_the_names_of_lambdas(self):
         from opp_repl.test.test_map.select import _is_lambda
         for name in ("inet::foo()::$_0::operator()() const", "inet::foo()::'lambda'()::operator()() const", "inet::foo()::'lambda0'(int)::operator()(int) const",
-                     "inet::foo()::{lambda()#1}::operator()() const"):
+                     "inet::foo()::{lambda()#1}::operator()() const", "_ZZN4inet3fooEvENK3$_0clIiEEDaT_",
+                     "_ZZNK4inet3Foo3barEvENK3$_12clIPiEEDaRKT_"):
             self.assertTrue(_is_lambda(name), name)
-        for name in ("inet::Foo::operator()() const", "inet::lambda(int)", "_ZZN4inet3fooEvENKUlvE_clEv"):
+        for name in ("inet::Foo::operator()() const", "inet::lambda(int)", "_ZN4inet3FooclEv", "_ZN4inet3fooEv"):
             self.assertFalse(_is_lambda(name), name)
 
     def test_the_names_of_constructors_and_destructors(self):
