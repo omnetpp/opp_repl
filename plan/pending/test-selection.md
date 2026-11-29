@@ -1869,3 +1869,10 @@ another exit code ends normally if its record is complete. A crash and a time li
 normal end. The field `interactive` of eaa8b48 goes, because only `is_normal_end` read it. R4 takes
 its shortest run only from the runs with exit code 0. The change comes with the next full map of
 each kind (D9).
+
+The landing of the chart part (2026-11-29): INET PR #1510 (the two chart commits, with the
+installation of the chart packages in the job `Test map` and in the selection step) passed all its
+checks; its chart job ran all 236 tests (225 PASS, 11 expected SKIP) in 33 minutes, because no chart
+map exists yet. It was merged with a rebase: d670166e5d and a3947d6101. The first run of "Test map:
+chart" started after the landing job of a3947d6101; without a map it is a full run, with opp_repl
+4c9abf7.
