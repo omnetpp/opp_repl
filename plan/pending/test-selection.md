@@ -1076,6 +1076,30 @@ and a check on a real INET map with the scenarios of phase 2.
   - So the replay finds no defect of a rule for the three kinds with ground truth in the history.
     The other kinds (smoke, sanitizer, the opp tests, packet, feature, validation) have no such
     ground truth; the checks V2 and V4 of phase 5 cover them.
+  - The replay of the opp kinds (2026-11-29, in phase 5, before their pull request jobs of D12) makes
+    a ground truth for them. For a commit C with parent P, the scratch commit C′ is P with the
+    changes of C but without its opp `.test` files, so the tests of P run against the code of C.
+    A test whose result differs between the runs of P and of C′ must be in the selection of
+    `--changes P..C′` with the map of P (age 0). C′ has no `.test` change, so rule E6 does not
+    hide a code rule. The commits: the 15 of the 200 up to a3947d6101 that change an opp `.test`
+    file with their code, or whose tests a later commit repairs, and 3d3a446c20, which changes
+    only comments. A map of the five kinds (unit, module, queueing, protocol, packet) at P and at
+    C′ needs about 7 minutes each (32 cores, ccache), with omnetpp 18aa61f9ad and opp_repl d23cd54
+    (the map of more than one kind failed before d23cd54).
+  - The result: 12 tests at 8 of the 16 commits change their result, and the selection selects all
+    12 (R2, R3, and R6 at 389303d819). So the replay finds no defect of a rule. The 306 packetdrill
+    protocol tests and 2 module tests that start `bin/inet` (`Ieee80211BlockAckVariant_1`,
+    `Lan80211MobilityIndependence_1`) have no records at all 16 commits, and 4.3 selects them
+    always. The 2 module tests fail at P and at C′ before 4131ce9f0a and give no difference.
+  - The ratio of the opp tests (about 2280, with the 306): a median of 37%; 7 of the 16 commits
+    select all tests. R6 gives 3 of them: a change outside the function bodies of a `.cc` file
+    (2 new `#include` lines, 1 new `static constexpr int`). R4 gives the other 4 (170, 148, 146
+    and 88 in `a3947d6101~p`), through the constructors and destructors of the class descriptors
+    of the `_m.cc` files. The exception of R4 for static objects applies only to a function whose
+    runs are `"all"`, but the 308 runs that did not end normally have no records, so no function of
+    a map of these kinds has `"all"`. A trial (`--changes` again with a scratch copy of opp_repl)
+    with the exception for a function that all runs except the runs of 4.3 use: no missed test,
+    a median of 31%, 3 commits with all tests, and 32% instead of 100% at 170, 148 and 146.
   - The replay uses a map whose commit is near the replayed commits. diff(A,B) grows with the
     distance, and a big diff gives a correct but wide selection, which makes the ratio useless.
 - [x] The mutation sample (V3), once for the fingerprint tests.
