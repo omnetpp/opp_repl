@@ -201,6 +201,29 @@ or a function that runs with no caller (a replacement `operator new` or `operato
 function with `__attribute__((constructor))`). The measurement for D5 (15.1) found such a hunk in
 `Mldv1.cc`: it renames one function and removes another, and R6 v1 selects all tests for it.
 
+**R6 v3 (2026-11-29, approved by the user).** In the replays, R6 was the only rule that selected
+all tests, except E2 (6 commits: 3 of the fingerprint tests, 3 of the opp kinds). Their hunks
+held a new `#define`, a new `static constexpr int`, new `#include` lines and a changed
+initializer of a static object. Three more kinds of items cannot change the static
+initialization, and they change only the code of their own translation unit:
+
+- a `#define` or an `#undef` that no `#include` follows in the file, so that it does not change
+  the text of a header;
+- a constant: a `constexpr` variable, or a `const` variable of a fundamental type with an
+  initializer of literals only, with an unqualified name and without `extern` or `inline`, so
+  that it has internal linkage and no dynamic initialization;
+- an added `#include "..."` of a header that the translation unit includes already, as the
+  `included_by` of the header in the map shows (the first map path that ends with the name, from
+  the folder of the file up to the root). Its include guard makes it empty.
+
+Such a macro or constant selects the tests of the functions of side A that use its name (R2), as
+a new function name of R6 v2 does. If an item outside the function bodies uses the name, for
+example another macro, an initializer or an `#if`, the hunk keeps R6. Each other item keeps R6:
+a removed `#include`, an `#include` of a header that is new to the translation unit (the map has
+no function for a static initializer, so it does not show whether the header defines a static
+object), `#if` and the other directives, data with dynamic initialization, a static member, a
+registration macro and `using`.
+
 ### 5.2 NED
 
 **Record.** For each run, the instantiated NED types (`print-instantiated-ned-types`). The selection
@@ -1311,6 +1334,21 @@ from a `pip install` of git, as in CI. The results:
   run of 2026-11-29 take too long or stop too early on the CI runner, the author calibrates again
   with `opp_update_smoke_test_sim_time_limits`, with a factor for the speed of the runner.
 - [x] R6 v2 (D10, 5.1), before the pull request jobs (d02bfb9).
+- [x] R6 v3 (5.1): macros, constants and an `#include` of a header that the translation unit
+  includes already. Measure it with the replays of the fingerprint tests and of the opp kinds.
+  - The replay of the opp kinds (with the R4 repair): no missed test; 389303d819 (a new
+    `static constexpr int`) selects 4% instead of all tests, and 5ea3dcb616 (an `#include` of
+    `DropEligibleTag_m.h`, which `VlanReqMapper.cc` includes already through another header) 15%.
+    R2 also selects the two truth tests of 389303d819 (`Hcf::initialize`, `Hcf::encodeDuration`).
+    e979ed340d still selects all tests: `MsduAggregation.h` is new to its translation unit.
+  - The fingerprint replay (193 commits, the maps of phase 4): the same 6 tests are not selected
+    (the two commits without a code change), and the rules select the same 848. The 5 positions
+    of de03c8b48f to 997d7241f1 (a new `#define` in `Ipv6NeighbourDiscovery.cc`) have no R6 any
+    more, but their maps are 5 to 9 commits old, so they still select all 4726 tests. R6 stays
+    for `Mldv1.cc` (two headers that are new to it) and for `Ieee80211Band.cc` (a changed
+    initializer of a static object). The script loads the `inet.opp` of phase 2, which does not
+    name the CI files of each kind, so H6 now selects all tests at 61 positions with a workflow
+    change; that is a fault of the replay setup, not of the rules.
 - [x] The push run of the fingerprint tests runs in coverage mode instead of debug mode and saves
   its map as an artifact (D11, 8.4). Each split saves its records, and one more job writes the map
   from them and from the tables of the build. First compare the compile flags of `MODE=debug` and

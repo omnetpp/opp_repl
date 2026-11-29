@@ -361,7 +361,8 @@ selection, but not a wrong one.
 | --- | --- |
 | C++ file, only comments or white space | none |
 | C++ file, inside a function body | the tests that ran the function |
-| C++ source, outside the function bodies; a new or removed source | all tests, because the static initialization of each process can change |
+| C++ source, outside the function bodies, only items that change no static initialization: function definitions, a `#define` or `#undef` that no `#include` follows, a `constexpr` constant or a `const` constant of a fundamental type with literals, an added `#include` of a header that the translation unit includes already | the tests that ran a changed function, and the tests of the functions that use a new or changed name |
+| C++ source, outside the function bodies, another item (data, a static member, a registration macro, another `#include`, `using`, `#if`); a new or removed source | all tests, because the static initialization of each process can change |
 | C++ header, outside the function bodies; a removed header | the tests that ran a function whose emitting translation units all include a changed header, and the tests whose own code includes it; for a constructor or a destructor that every run uses, only the shortest run |
 | a file outside the C++ folders that the own code of a test includes | the tests whose own code includes it |
 | `.test` file | its opp test |

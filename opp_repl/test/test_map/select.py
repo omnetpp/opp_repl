@@ -820,13 +820,77 @@ def _runs_without_caller(tokens):
             or "__attribute__" in tokens and any(word in tokens for word in ("constructor", "destructor"))
             or _get_item_function_name(tokens) == "main")
 
-def _select_function_definitions(selection, change, path, start, count, new_start, new_count, functions, old_tokens, new_tokens):
+# the types of a constant whose initializer of literals needs no dynamic initialization (rule R6 v3)
+_FUNDAMENTAL_TYPES = {"bool", "char", "short", "int", "long", "signed", "unsigned", "float", "double", "size_t",
+                      "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t"}
+
+def _get_constant_name(tokens):
+    # the name of a constant of a source file (rule R6 v3): a constexpr variable, or a const variable of a fundamental
+    # type with literals as its initializer, with one unqualified name and without extern or inline, so that it has
+    # internal linkage and no dynamic initialization; None for another declaration
+    if tokens[-1:] != [";"] or tokens[0] in ("template", "using", "typedef") or any(word in tokens for word in ("extern", "inline", "thread_local")):
+        return None
+    depth = 0
+    split = None
+    for position, token in enumerate(tokens[:-1]):
+        if token == "{" and depth == 0 and split is None:
+            split = position
+        if token in ("(", "[", "{"):
+            depth += 1
+        elif token in (")", "]", "}"):
+            depth -= 1
+        elif depth == 0 and token == "," or token == "=" and depth == 0 and split is None:
+            if token == ",":
+                return None
+            split = position
+    if split is None:
+        return None
+    declarator = tokens[:split]
+    initializer = tokens[split + 1:-1] if tokens[split] == "=" else tokens[split:-1]
+    # a function declaration, a qualified name (the tokens of :: are two :), a pointer or a reference
+    if any(token in ("(", ":", "*", "&") for token in declarator):
+        return None
+    # the name before the brackets of an array
+    end = len(declarator)
+    if declarator[-1:] == ["]"]:
+        end = declarator.index("[")
+    if end < 2 or not _IDENTIFIER_TOKEN.fullmatch(declarator[end - 1]):
+        return None
+    name = declarator[end - 1]
+    type_tokens = declarator[:end - 1]
+    if "constexpr" in type_tokens:
+        return name
+    is_literal = lambda token: token[:1].isdigit() or token[:1] in ("'", ".") or token in ("true", "false") or not _IDENTIFIER_TOKEN.match(token) and not token.startswith('"')
+    if "const" in type_tokens and all(token in _FUNDAMENTAL_TYPES or token in ("static", "const") for token in type_tokens) and all(is_literal(token) for token in initializer):
+        return name
+    return None
+
+def _is_included_already(test_map, path, tokens):
+    # an #include "name" of a header that the map shows in the translation unit already: the first map path
+    # that ends with the name, from the folder of the file up to the root (rule R6 v3)
+    if len(tokens) != 3 or not tokens[2].startswith('"'):
+        return False
+    name = tokens[2][1:-1]
+    folder = os.path.dirname(path)
+    while True:
+        entry = test_map.get(os.path.normpath(os.path.join(folder, name)))
+        if entry is not None:
+            return path in entry.get("included_by", [])
+        if not folder:
+            return False
+        folder = os.path.dirname(folder)
+
+def _select_items_outside_the_bodies(selection, change, path, start, count, new_start, new_count, functions, old_tokens, new_tokens):
     """
-    Rule R6 v2: a hunk of a source file outside the function bodies whose items are, at both sides,
-    only complete function definitions cannot change the static initialization. It selects the tests
-    that ran the functions of side A in these items (R2). A new function name can change the calls
-    of the file (an overload), so it also selects the tests of the functions of side A that use the
-    name. Returns False if the rule does not apply, and then R6 applies.
+    Rules R6 v2 and v3: a hunk of a source file outside the function bodies whose items, at both sides,
+    cannot change the static initialization and change only the code of the file. These items are complete
+    function definitions (v2), and (v3) a #define or an #undef that no #include follows, a constant (see
+    _get_constant_name), and an added #include of a header that the translation unit includes already,
+    which its include guard makes empty. A function of side A in these items selects the tests that ran it
+    (R2). A new function name, a macro or a constant can change the code of the file that uses its name,
+    so it also selects the tests of the functions of side A that use the name. The assumption: a name
+    reaches a function of the file only as a token of its body, not through a macro of a header. Returns
+    False if the rule does not apply, and then R6 applies.
     """
     old_items = get_top_level_items(old_tokens)
     new_items = get_top_level_items(new_tokens)
@@ -839,27 +903,61 @@ def _select_function_definitions(selection, change, path, start, count, new_star
     new_overlap = overlapping(new_items, new_start, new_start + new_count - 1) if new_count else [item for item in new_items if item[1] <= new_start < item[2]]
     if not old_overlap and not new_overlap:
         return False
-    if any(kind != "function" or _runs_without_caller(tokens) for kind, _, _, tokens in old_overlap + new_overlap):
-        return False
     test_map = selection.test_map
-    bits = 0
-    names = []
-    for function in functions:
-        if "runs" in function and any(first <= function["lines"][0] and function["lines"][1] <= last for _, first, last, _ in old_overlap):
-            bits |= test_map.bits(function["runs"])
-            names.append(function["name"])
-    selection.add(bits, "R2", path, f"line {start}: function definitions outside the bodies: {', '.join(names) or 'no function that ran'}")
-    old_names = {_get_item_function_name(tokens) for _, _, _, tokens in old_overlap}
-    for name in {_get_item_function_name(tokens) for _, _, _, tokens in new_overlap} - old_names:
-        # a declaration outside the functions that uses the new name, for example in an initializer
-        if any(kind != "function" and name in tokens for kind, _, _, tokens in new_items):
+    includes = lambda overlap: {tuple(tokens) for kind, _, _, tokens in overlap if kind == "directive" and tokens[1:2] == ["include"]}
+    old_includes = includes(old_overlap)
+    new_includes = includes(new_overlap)
+    names = set() # the macros and the constants of the hunk
+    for is_old, (kind, first, _, tokens) in [(True, item) for item in old_overlap] + [(False, item) for item in new_overlap]:
+        side_items = old_items if is_old else new_items
+        if kind == "function":
+            if _runs_without_caller(tokens):
+                return False
+        elif kind == "directive" and tokens[1:2] in (["define"], ["undef"]) and len(tokens) > 2 and _IDENTIFIER_TOKEN.fullmatch(tokens[2]):
+            # a macro changes the text after it, so also the text of a header that an #include after it reads
+            if any(k == "directive" and t[1:2] == ["include"] and f > first for k, f, _, t in side_items):
+                return False
+            names.add(tokens[2])
+        elif kind == "directive" and tokens[1:2] == ["include"]:
+            # a removed #include, or one of a header that is new to the translation unit
+            if is_old and tuple(tokens) not in new_includes:
+                return False
+            if not is_old and tuple(tokens) not in old_includes and not _is_included_already(test_map, path, tokens):
+                return False
+        elif kind == "other" and _get_constant_name(tokens):
+            names.add(_get_constant_name(tokens))
+        else:
+            return False
+    overlap = old_overlap + new_overlap
+    for item in old_items + new_items:
+        kind, _, _, tokens = item
+        # an item outside the functions that uses a name of the hunk, for example another macro, an initializer or an #if;
+        # the ## of a macro makes names that are no tokens
+        if kind != "function" and item not in overlap and names.intersection(tokens):
+            return False
+        if names and kind == "directive" and any(tokens[i] == tokens[i + 1] == "#" for i in range(len(tokens) - 1)):
+            return False
+    if any(kind == "function" for kind, _, _, _ in overlap):
+        bits = 0
+        function_names = []
+        for function in functions:
+            if "runs" in function and any(first <= function["lines"][0] and function["lines"][1] <= last for _, first, last, _ in old_overlap):
+                bits |= test_map.bits(function["runs"])
+                function_names.append(function["name"])
+        selection.add(bits, "R2", path, f"line {start}: function definitions outside the bodies: {', '.join(function_names) or 'no function that ran'}")
+    old_names = {_get_item_function_name(tokens) for kind, _, _, tokens in old_overlap if kind == "function"}
+    new_function_names = {_get_item_function_name(tokens) for kind, _, _, tokens in new_overlap if kind == "function"} - old_names
+    for name in sorted(new_function_names | names):
+        # a declaration outside the functions that uses the new function name, for example in an initializer
+        if name in new_function_names and any(kind != "function" and name in tokens for kind, _, _, tokens in new_items):
             return False
         users = 0
         for function in functions:
             first, last = function["lines"]
             if "runs" in function and any(name in line_tokens for line_tokens in old_tokens[first - 1:last]):
                 users |= test_map.bits(function["runs"])
-        selection.add(users, "R2", path, f"line {new_start}: the new function {name} can change the calls of the functions that use its name")
+        what = f"the new function {name} can change the calls" if name in new_function_names else f"the macro or constant {name} can change the code"
+        selection.add(users, "R2", path, f"line {new_start}: {what} of the functions that use its name")
     return True
 
 def _select_cpp(selection, change, project, changed_headers):
@@ -908,7 +1006,7 @@ def _select_cpp(selection, change, project, changed_headers):
                 selection.add(test_map.bits(function["runs"]), "R2", path, f"line {start}: {function['name']}")
                 _select_release_only_names(selection, path, start, function)
         if not containing or compile_time:
-            if is_source and not containing and _select_function_definitions(selection, change, path, start, count, new_start, new_count, functions, old_tokens, new_tokens):
+            if is_source and not containing and _select_items_outside_the_bodies(selection, change, path, start, count, new_start, new_count, functions, old_tokens, new_tokens):
                 continue
             if is_source:
                 detail = "a constexpr function or a deduced return type" if containing else "outside the function bodies"

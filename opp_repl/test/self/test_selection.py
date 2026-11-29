@@ -15,7 +15,7 @@ import unittest
 from opp_repl.test.test_map.changes import *
 from opp_repl.test.test_map.ndebug import *
 from opp_repl.test.test_map.select import *
-from opp_repl.test.test_map.select import _is_inside, _get_kind_reasons
+from opp_repl.test.test_map.select import _is_inside, _get_kind_reasons, _get_constant_name
 
 def git(folder, *args):
     return subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, check=True).stdout.strip()
@@ -262,6 +262,61 @@ class SelectionTestCase(unittest.TestCase):
     def test_a_new_global_variable_selects_all(self):
         runs, selection = self.select({"src/a.cc": SOURCES["src/a.cc"].replace("\nint g()", "\nint counter = 0;\n\nint g()")})
         self.assertEqual([reason.rule for reason in selection.everything], ["R6"])
+
+    def test_a_macro_or_a_constant_selects_the_functions_that_use_its_name(self):
+        # rule R6 v3: f uses the macro K and the constant L, and g uses neither
+        base = "#include \"a.h\"\n\n#define K 1\nstatic constexpr int L = 2;\n\nint f()\n{\n    return K + L;\n}\n\nint g()\n{\n    return 2;\n}\n"
+        write_files(self.root, {"src/a.cc": base})
+        git(self.root, "add", "src/a.cc")
+        git(self.root, "commit", "-q", "-m", "k")
+        self.map_commit = git(self.root, "rev-parse", "HEAD")
+        with open(os.path.join(self.map_folder, "src/a.cc.json"), "w") as f:
+            json.dump({"functions": [{"lines": [7, 9], "name": "f()", "runs": ["r1"]}, {"lines": [12, 14], "name": "g()", "runs": ["r2"]}], "tu_runs": ["r1", "r2"]}, f)
+        self.test_map = TestMap(self.map_folder)
+        for old, new, expected in (("#define K 1", "#define K 3", {"r1"}), ("#define K 1", "#undef K", {"r1"}),
+                                   ("static constexpr int L = 2;", "static constexpr int L = 4;", {"r1"}),
+                                   ("static constexpr int L = 2;", "static const int L = 4;", {"r1"}),
+                                   ("\n\nint f()", "\nconstexpr int M = 5;\nint f()", set())):
+            runs, selection = self.select({"src/a.cc": base.replace(old, new)})
+            self.assertEqual((runs, selection.everything), (expected, []), new)
+        # an item outside the function bodies that uses the name: L = K, outside the hunk
+        base = base.replace("= 2;", "= K;")
+        write_files(self.root, {"src/a.cc": base})
+        git(self.root, "commit", "-q", "-am", "l")
+        self.map_commit = git(self.root, "rev-parse", "HEAD")
+        runs, selection = self.select({"src/a.cc": base.replace("#define K 1", "#define K 3")})
+        self.assertEqual([reason.rule for reason in selection.everything], ["R6"])
+
+    def test_a_macro_before_an_include_or_another_declaration_selects_all(self):
+        for text in ("#define K 1\n" + SOURCES["src/a.cc"], SOURCES["src/a.cc"].replace("\nint g()", "\nconst int A::z = 1;\nint g()"),
+                     SOURCES["src/a.cc"].replace("\nint g()", "\nconst int z = f();\nint g()"),
+                     SOURCES["src/a.cc"].replace("\nint g()", "\nusing namespace std;\nint g()")):
+            runs, selection = self.select({"src/a.cc": text})
+            self.assertEqual([reason.rule for reason in selection.everything], ["R6"], text)
+
+    def test_an_include_of_a_header_that_the_file_includes_already_selects_nothing(self):
+        # rule R6 v3: a.cc includes sub/c.h already through another header, and only b.cc includes sub/d.h
+        for path, content in {"src/sub/c.h.json": {"functions": [], "included_by": ["src/a.cc"]}, "src/sub/d.h.json": {"functions": [], "included_by": ["src/b.cc"]}}.items():
+            os.makedirs(os.path.dirname(os.path.join(self.map_folder, path)), exist_ok=True)
+            with open(os.path.join(self.map_folder, path), "w") as f:
+                json.dump(content, f)
+        self.test_map = TestMap(self.map_folder)
+        runs, selection = self.select({"src/a.cc": SOURCES["src/a.cc"].replace("#include \"a.h\"\n", "#include \"a.h\"\n#include \"sub/c.h\"")})
+        self.assertEqual((runs, selection.everything), (set(), []))
+        for text in (SOURCES["src/a.cc"].replace("#include \"a.h\"\n", "#include \"a.h\"\n#include \"sub/d.h\""), SOURCES["src/a.cc"].replace("#include \"a.h\"\n", "\n")):
+            runs, selection = self.select({"src/a.cc": text})
+            self.assertEqual([reason.rule for reason in selection.everything], ["R6"], text)
+
+    def test_the_names_of_constants(self):
+        tokens = lambda text: [token for line in tokenize_cpp_lines(text) for token in line if token != " "]
+        for text, name in (("static constexpr int X = 1;", "X"), ("constexpr double Y{2.5};", "Y"), ("const int Z = -3;", "Z"),
+                           ("static const unsigned long W = 0x10UL;", "W"), ("constexpr int A[] = {1, 2};", "A"),
+                           ("constexpr simtime_t T = SimTime(1, SIMTIME_MS);", "T"), ("const bool B = 1 == 2;", "B")):
+            self.assertEqual(_get_constant_name(tokens(text)), name, text)
+        for text in ("int counter = 0;", "const int A::z = 1;", "extern const int E = 1;", "inline constexpr int I = 1;", "const char *S = \"x\";",
+                     "const int M = f();", "constexpr int a = 1, b = 2;", "const std::string s = \"x\";", "static const Foo foo(1);",
+                     "const int N = MAX;", "constexpr int f(int x);"):
+            self.assertIsNone(_get_constant_name(tokens(text)), text)
 
     def test_a_new_source_selects_all(self):
         runs, selection = self.select({"src/c.cc": "int k() { return 0; }\n"})
