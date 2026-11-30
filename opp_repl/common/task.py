@@ -25,6 +25,7 @@ import datetime
 import functools
 import hashlib
 import logging
+import math
 import multiprocessing
 import multiprocessing.managers
 import multiprocessing.pool
@@ -707,6 +708,36 @@ class ErroneousTask(Task):
     def run_protected(self, **kwargs):
         1/0
 
+def get_split_task_id(task):
+    """Returns a string that identifies a task in the split of a task list: its description, or for a task list the ids of its tasks."""
+    if hasattr(task, "tasks"):
+        return type(task).__name__ + "[" + "|".join(sorted(get_split_task_id(t) for t in task.tasks)) + "]"
+    return task.get_description()
+
+def get_split_used(split_count, selected_weight, total_weight):
+    """Returns the number of splits (from 1 to *split_count*) that a selection of *selected_weight* seconds out of *total_weight* seconds takes."""
+    return max(1, min(split_count, math.ceil(split_count * selected_weight / total_weight)))
+
+def get_split_plan(split_count, items, total_weight, used=None):
+    """
+    Divides *items*, a list of ``(id, weight)``, into the splits of a run. Returns ``(used, bins)``: the number
+    of splits that the items use (see :py:func:`get_split_used`, or *used* if given, as the selection of the
+    workflow gave it) and a list of ``used`` lists of item indices.
+    An item goes by the LPT rule: the heaviest first (ties by id, then by position) into the bin with the least
+    weight (ties to the lowest index). The result depends only on the ids and the weights.
+    """
+    if used is None:
+        used = get_split_used(split_count, sum(weight for _, weight in items), total_weight)
+    else:
+        used = max(1, min(split_count, used))
+    bins = [[] for _ in range(used)]
+    loads = [0.0] * used
+    for position in sorted(range(len(items)), key=lambda i: (-items[i][1], items[i][0], i)):
+        index = min(range(used), key=lambda i: (loads[i], i))
+        bins[index].append(position)
+        loads[index] += items[position][1]
+    return used, bins
+
 class MultipleTasks:
     """
     Represents multiple tasks that can be run together. 
@@ -794,7 +825,7 @@ class MultipleTasks:
         for task in self.tasks:
             task.log_structure(indent=indent + 1)
 
-    def run(self, context=None, progress=None, index=0, count=1, split_count=None, split_index=None, **kwargs):
+    def run(self, context=None, progress=None, index=0, count=1, split_count=None, split_index=None, split_used=None, **kwargs):
         self.run_kwargs = kwargs
         """
         Runs all tasks sequentially or concurrently.
@@ -804,8 +835,17 @@ class MultipleTasks:
                 Run only one slice of the tasks: the tasks are divided into this many slices.
 
             split_index (integer or None):
-                The slice to run, from 0 to split_count - 1. The slice holds every split_count-th task from this
-                index, so that the slow tasks spread over the slices.
+                The slice to run, from 0 to split_count - 1. If every task has a ``split_weight`` (seconds) and
+                this task list has a ``split_total_weight`` > 0 (see :py:func:`opp_repl.test.test_map.select.apply_test_map_options`),
+                the tasks go to the first ``used`` slices by the LPT rule (see :py:func:`get_split_plan`), where
+                ``used`` is the part of ``split_count`` that the selected weight takes of the total weight; a slice
+                from ``used`` on runs no task. Otherwise the slice holds every split_count-th task from this index,
+                so that the slow tasks spread over the slices.
+
+            split_used (integer or None):
+                With the weights, the number of slices that hold tasks instead of the computed ``used``: the
+                number that ``opp_select_tests --split-count`` gave to the workflow, which starts only these
+                slices. All tasks then go into the slices that run, also if this run weighs them differently.
 
             kwargs (dict): Additional  parameters are inherited from :py:meth:`Task.run`.
 
@@ -819,7 +859,12 @@ class MultipleTasks:
             # the tasks, so a nested task list runs completely. MultipleTasks.run is called
             # directly, because an override in a subclass already runs around this call.
             all_tasks = self.tasks
-            self.tasks = all_tasks[split_index::split_count]
+            total_weight = getattr(self, "split_total_weight", None)
+            if total_weight and total_weight > 0 and all(getattr(task, "split_weight", None) is not None for task in all_tasks):
+                _, bins = get_split_plan(split_count, [(get_split_task_id(task), task.split_weight) for task in all_tasks], total_weight, used=split_used)
+                self.tasks = [all_tasks[position] for position in sorted(bins[split_index])] if split_index < len(bins) else []
+            else:
+                self.tasks = all_tasks[split_index::split_count]
             try:
                 return MultipleTasks.run(self, context=context, progress=progress, index=index, count=count, **kwargs)
             finally:

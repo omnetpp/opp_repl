@@ -18,6 +18,7 @@ import math
 import os
 import random
 import re
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -1551,7 +1552,7 @@ class TestSelection:
             return None
         return [key for key in kind_selection.tests if self.is_selected(kind, key)]
 
-    def to_dict(self):
+    def to_dict(self, split_count=None):
         result = {"map": self.map_folder, "map_commit": self.test_map.header.get("commit"), "map_age": self.age, "changes": self.changes.describe(),
                   "environment": [str(reason) for reason in self.environment], "kinds": {}}
         for kind, kind_selection in self.kinds.items():
@@ -1559,6 +1560,10 @@ class TestSelection:
             result["kinds"][kind] = {"all": str(kind_selection.everything) if kind_selection.everything else None,
                                      "tests": len(kind_selection.tests) if kind_selection.tests is not None else None,
                                      "selected": {key: [str(reason) for reason in self.get_reasons(kind, key)] for key in (selected or [])}}
+            if split_count and selected is not None:
+                splits = get_split_summary(split_count, self.test_map, kind, selected)
+                if splits:
+                    result["kinds"][kind]["splits"] = splits
         return result
 
 # the files that define the tests of a kind of simulations: the configs, the charts and the test parameters
@@ -1878,6 +1883,102 @@ def select_test_tasks(kind, multiple_test_tasks, test_selection):
     _logger.info(f"Selected {selected} of {total} {kind} tests for the changes {test_selection.changes.describe()}" + (f": {everything}" if everything else ""))
     return multiple_test_tasks
 
+def get_test_run_weights(test_map, kind):
+    """
+    Returns, for each test of *kind* in the map, a pair ``(run_set, weight)``: the frozenset of the run ids of
+    the test and the sum of ``elapsed`` of these runs in seconds, or None if no run has a time (an old map
+    has none). A test of the map without a run set has the empty set.
+    """
+    result = {}
+    for key, run_ids in test_map.tests.get(kind, {}).items():
+        times = [test_map.runs[run_id].get("elapsed") for run_id in run_ids if run_id in test_map.runs]
+        times = [t for t in times if t is not None]
+        result[key] = (frozenset(run_ids), float(sum(times)) if times else None)
+    return result
+
+def get_split_weights(test_map, kind):
+    """
+    Returns ``(weights, median)`` for the tests of *kind* in the map: the weight of each test key (see
+    :py:func:`get_test_run_weights`), None where the time is unknown, and the median of the known weights,
+    or None if no weight is known. A test without a known time has the median as its weight.
+    """
+    run_weights = get_test_run_weights(test_map, kind)
+    known = [weight for _, weight in run_weights.values() if weight is not None]
+    return {key: weight for key, (_, weight) in run_weights.items()}, (statistics.median(known) if known else None)
+
+def get_selection_split_weights(test_map, kind, selected_keys):
+    """
+    Returns ``(selected_weight, total_weight)`` in seconds of the selected tests and of all tests of *kind* in
+    the map, with the median for a test without a time, or None if no time is known. Tests of a fingerprint
+    kind that share their runs count once.
+    """
+    weights, median = get_split_weights(test_map, kind)
+    if median is None:
+        return None
+    run_sets = {key: run_set for key, (run_set, _) in get_test_run_weights(test_map, kind).items()}
+    def weigh(keys):
+        seen = set()
+        total = 0.0
+        for key in keys:
+            run_set = run_sets.get(key)
+            if kind == "fingerprint" and run_set is not None:
+                if run_set in seen:
+                    continue
+                seen.add(run_set)
+            weight = weights.get(key)
+            total += median if weight is None else weight
+        return total
+    return weigh(selected_keys), weigh(weights)
+
+def get_split_summary(split_count, test_map, kind, selected_keys):
+    """
+    Returns what the split of a run into *split_count* splits does with the *selected_keys* of *kind*:
+    ``{"count": N, "used": U, "weights": [W, ...]}`` with the summed weight of each used bin rounded to 0.1 s,
+    or None if no time is known. It uses the same function as :py:meth:`MultipleTasks.run
+    <opp_repl.common.task.MultipleTasks.run>`.
+    """
+    from opp_repl.common.task import get_split_plan
+    totals = get_selection_split_weights(test_map, kind, selected_keys)
+    if totals is None:
+        return None
+    weights, median = get_split_weights(test_map, kind)
+    run_sets = {key: run_set for key, (run_set, _) in get_test_run_weights(test_map, kind).items()}
+    items = []
+    seen = set()
+    for key in selected_keys:
+        if kind == "fingerprint" and key in run_sets:
+            if run_sets[key] in seen:
+                continue
+            seen.add(run_sets[key])
+        weight = weights.get(key)
+        items.append((key, median if weight is None else weight))
+    used, bins = get_split_plan(split_count, items, totals[1])
+    return {"count": split_count, "used": used, "weights": [round(sum(items[i][1] for i in bin), 1) for bin in bins]}
+
+def set_split_weights(kind, multiple_test_tasks, test_map):
+    """
+    Sets ``split_weight`` on each task of *multiple_test_tasks* (the seconds of the runs of the test in the
+    map, the median of the kind for a test without a time) and ``split_total_weight`` on the list (the weight
+    of all tests of the kind in the map). A group of fingerprint tests weighs its distinct runs once. Nothing
+    is set if the map has no time for the kind.
+    """
+    weights, median = get_split_weights(test_map, kind)
+    if median is None:
+        return
+    run_weights = get_test_run_weights(test_map, kind)
+    def get_weight(task):
+        if hasattr(task, "tasks"):
+            run_sets = {}
+            for t in task.tasks:
+                run_set, weight = run_weights.get(get_test_key(kind, t), (None, None))
+                run_sets[run_set if run_set is not None else id(t)] = weight
+            return sum(median if weight is None else weight for weight in run_sets.values())
+        weight = weights.get(get_test_key(kind, task))
+        return median if weight is None else weight
+    for task in multiple_test_tasks.tasks:
+        task.split_weight = get_weight(task)
+    multiple_test_tasks.split_total_weight = get_selection_split_weights(test_map, kind, [])[1]
+
 def apply_test_map_options(kind, multiple_test_tasks, kwargs, test_map_records=None, changes=None, test_map=None, ignore_environment=False, sample=None):
     """
     Applies the options of the test map to the tasks of a run command of *kind*, and returns the
@@ -1886,9 +1987,22 @@ def apply_test_map_options(kind, multiple_test_tasks, kwargs, test_map_records=N
     (see :py:mod:`opp_repl.test.test_map.record`); the records need the coverage build. Records of a
     selection are the new records of an update of the map (``opp_update_test_map --update-from``).
     """
+    weight_map = None
     if changes:
         test_selection = get_test_selection_for_run(kwargs["simulation_project"], changes, test_map=test_map, ignore_environment=ignore_environment, kinds=[kind], sample=sample)
         select_test_tasks(kind, multiple_test_tasks, test_selection)
+        weight_map = test_selection.test_map
+    elif test_map:
+        # a run of all tests takes only the run times of the map, for its split; without them the split is round-robin
+        from opp_repl.test.test_map.find import find_test_map
+        simulation_project = kwargs["simulation_project"]
+        try:
+            weight_map = TestMap(find_test_map(simulation_project, Changes(simulation_project.get_full_path("."), WORKTREE).base, test_map))
+        except Exception as e:
+            _logger.warning(f"The run times of the test map {test_map} are not available, so the split is round-robin: {e}")
+    if weight_map is not None:
+        # the weights of the tests for the split of the run by time (MultipleTasks.run)
+        set_split_weights(kind, multiple_test_tasks, weight_map)
     if test_map_records:
         if kwargs.get("mode") != "coverage":
             raise Exception("The records of the test map need the coverage build (mode coverage)")

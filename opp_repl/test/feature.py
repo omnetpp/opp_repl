@@ -155,7 +155,7 @@ def run_feature_tests(changes=None, test_map=None, ignore_environment=False, **k
     from opp_repl.simulation.project import apply_project_test_defaults  # lazy: avoid test/* import cycle
     kwargs = apply_project_test_defaults("feature", kwargs)
     multiple_test_tasks = get_feature_test_tasks(**kwargs)
-    if changes:
+    if changes or test_map:
         # lazy: the test map imports the coverage module, which imports the simulation modules
         from opp_repl.test.test_map.select import apply_test_map_options
         kwargs = apply_test_map_options("feature", multiple_test_tasks, kwargs, changes=changes, test_map=test_map, ignore_environment=ignore_environment)

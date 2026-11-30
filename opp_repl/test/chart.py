@@ -289,7 +289,7 @@ def run_chart_tests(test_map_records=None, changes=None, test_map=None, ignore_e
     kwargs = apply_project_test_defaults("chart", kwargs)
     check_test_baseline("chart", **kwargs)
     multiple_chart_test_tasks = get_chart_test_tasks(**kwargs)
-    if changes or test_map_records:
+    if changes or test_map_records or test_map:
         # lazy: the test map imports the coverage module, which imports the simulation modules
         from opp_repl.test.test_map.select import apply_test_map_options
         kwargs = apply_test_map_options("chart", multiple_chart_test_tasks, kwargs, test_map_records=test_map_records, changes=changes, test_map=test_map, ignore_environment=ignore_environment, sample=sample)

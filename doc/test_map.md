@@ -331,11 +331,25 @@ A pull request job selects its tests before it builds (INET rule T8):
    the merge commit of the pull request. The number of the keys of
    `kinds.<kind>.selected` is N. If `kinds.<kind>.tests` is null, the selection
    cannot count the tests, and the job builds.
-4. The run splits the selected tests: split i of n gets every n-th group of
-   them, from group i. A group holds at least one test, so a split with i ≥ N
-   has no test. It skips its build and its tests, and its check passes. The
-   other splits build, and run the test command with `--changes HEAD --test-map
-   <map>`.
+4. The run splits the selected tests. With a map whose runs have their times
+   (the field `elapsed` of `runs.json`, since the maps of opp_repl 2026-11-30),
+   the split is by time: the weight of a test is the time of its runs (the
+   median for a test without one), the selection takes
+   `ceil(n × selected weight / weight of all tests)` splits, and the heaviest
+   test goes first into the split with the least weight. `opp_select_tests
+   --split-count n --json` gives this number as `kinds.<kind>.splits.used`, so
+   the workflow starts only these splits, and each of them runs the test
+   command with `--split-count n --split-index i --split-used U`; with
+   `--split-used`, all tests go into the started splits also when the command
+   weighs them differently from the selection. Without the times, split i of n
+   gets every n-th group of the selected tests, from group i; a group holds at
+   least one test, so a split with i ≥ N has no test. A split without a test
+   skips its build and its tests, and its check passes. The other splits build,
+   and run the test command with `--changes HEAD --test-map <map>`.
+
+A run of all tests with `--test-map <map>` and without `--changes` also takes
+the run times of the map for its split, so the splits of a full run take about
+the same time.
 
 A label such as `full-tests` and a missing map run all tests, with the newest
 omnetpp and opp_repl. A change that needs a newer omnetpp or opp_repl than the

@@ -45,7 +45,8 @@ def parse_run_tasks_arguments(task_name, extra_args_fn=None):
     parser.add_argument("-r", "--run-number-filter", default=None, help="only include the specified run numbers (e.g. 0, 0..3, 0,2,4)")
     parser.add_argument("--exclude-run-number-filter", default=None, help="exclude the specified run numbers")
     parser.add_argument("--split-count", type=int, default=None, help="divide the tasks into this many slices and run only one of them, for example to spread a long test over several CI machines; use with --split-index")
-    parser.add_argument("--split-index", type=int, default=None, help="the slice to run, from 0 to --split-count minus 1; the slice holds every N-th task from this index")
+    parser.add_argument("--split-index", type=int, default=None, help="the slice to run, from 0 to --split-count minus 1; with the run times of a test map the slices are balanced by time, else the slice holds every N-th task from this index")
+    parser.add_argument("--split-used", type=int, default=None, help="the number of slices that hold tasks, as opp_select_tests --split-count gives it (splits.used); with the run times of a test map, the tasks go into this many slices, and a slice from this number on runs no task")
     parser.add_argument("--scheduler", choices=["process", "thread", "cluster"], default="thread", help="how to run concurrent tasks: thread (default), process, or cluster for distributed execution")
     parser.add_argument("--simulation-runner", choices=["subprocess", "inprocess"], default="subprocess", help="how to run each simulation: subprocess (default) or inprocess for running within the Python process")
     parser.add_argument("--hosts", default="localhost", help="comma-separated list of hostnames for cluster execution (default: localhost)")
@@ -214,6 +215,7 @@ def select_tests_main():
     parser.add_argument("--explain", action="store_true", help="also print the rules of each changed file and the reasons for each selected test")
     parser.add_argument("--summary", action="store_true", help="print only the number of selected tests of each kind")
     parser.add_argument("--json", action="store_true", help="print the selection as JSON")
+    parser.add_argument("--split-count", type=int, default=None, metavar="N", help="with --json, add for each kind how many of N splits a run of the selected tests uses (\"splits\": count, used, weights), by the run times of the map")
     parser.add_argument("--ignore-environment", action="store_true", help="give a warning instead of selecting all tests when the environment differs from the map (the omnetpp or opp_repl commit, the compiler, the features)")
     parser.add_argument("--sample", type=float, default=None, metavar="FRACTION", help="also select this part of the runs whose tests the selection does not give, chosen test by test at random with the target commit as the seed (check V5 of an update of the test map)")
     parser.add_argument("--load", action="append", default=[], metavar="OPP_FILE", help="load one or more .opp configuration files or directories at startup")
@@ -227,7 +229,7 @@ def select_tests_main():
         simulation_project = determine_default_simulation_project(name=args.simulation_project)
         test_selection = select_tests(simulation_project=simulation_project, changes=args.changes, map_folder=args.map_folder, kinds=args.kinds, ignore_environment=args.ignore_environment, sample=args.sample)
         if args.json:
-            print(json.dumps(test_selection.to_dict(), indent=1))
+            print(json.dumps(test_selection.to_dict(split_count=args.split_count), indent=1))
         else:
             print_test_selection(test_selection, explain=args.explain, list_tests=not args.summary)
     except Exception as e:

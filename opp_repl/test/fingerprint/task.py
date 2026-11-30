@@ -469,7 +469,7 @@ def run_fingerprint_tests(test_map_records=None, changes=None, test_map=None, ig
     """
     kwargs = apply_project_test_defaults("fingerprint", kwargs)
     multiple_fingerprint_test_tasks = get_fingerprint_test_tasks(**kwargs)
-    if changes or test_map_records:
+    if changes or test_map_records or test_map:
         # lazy: the test map imports the coverage module, which imports the simulation modules
         from opp_repl.test.test_map.select import apply_test_map_options
         kwargs = apply_test_map_options("fingerprint", multiple_fingerprint_test_tasks, kwargs, test_map_records=test_map_records, changes=changes, test_map=test_map, ignore_environment=ignore_environment, sample=sample)
