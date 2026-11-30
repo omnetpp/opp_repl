@@ -23,6 +23,14 @@ class NamedTask(Task):
     def run_protected(self, **kwargs):
         return self.task_result_class(task=self, result="DONE")
 
+class OppLikeTask(NamedTask):
+    """A task with the description of each opp test and the name of its .test file in the test map."""
+    def get_description(self):
+        return "test"
+
+    def get_test_map_name(self):
+        return f"tests/x/{self.name}.test"
+
 def make_multiple(weights, total=None):
     multiple = MultipleTasks(tasks=[NamedTask(name, weight) for name, weight in weights.items()], name="x test")
     if total is not None:
@@ -86,6 +94,28 @@ class SplitRunTestCase(unittest.TestCase):
         multiple = MultipleTasks(tasks=[NamedTask(n) for n in "abcde"], name="x test")
         self.assertEqual(split(multiple, 2, 0), ["a", "c", "e"])
         self.assertEqual(split(multiple, 2, 1), ["b", "d"])
+
+    def test_the_round_robin_split_does_not_depend_on_the_order_of_the_list(self):
+        # each split job lists the tasks itself, for example the .test files in the order of the file system of its
+        # machine, and each opp test has the description "test"; the splits of two orders are the same, so together
+        # they run each task once
+        names = ["d", "a", "e", "c", "b", "f", "g"]
+        tasks = lambda order: [OppLikeTask(n) for n in order]
+        first = [split(MultipleTasks(tasks=tasks(names), name="x test"), 3, i) for i in range(3)]
+        second = [split(MultipleTasks(tasks=tasks(reversed(names)), name="x test"), 3, i) for i in range(3)]
+        self.assertEqual([sorted(part) for part in first], [sorted(part) for part in second])
+        self.assertEqual(sorted(sum(first, [])), sorted(names))
+        # a split keeps the order of the list
+        self.assertEqual(first[0], ["d", "a", "g"])
+
+    def test_the_split_by_time_does_not_depend_on_the_order_of_the_list(self):
+        # equal weights, for example the median of the tests without a time: the ids decide, not the positions
+        names = ["d", "a", "e", "c", "b", "f"]
+        def parts(order):
+            multiple = MultipleTasks(tasks=[OppLikeTask(n, 1) for n in order], name="x test")
+            multiple.split_total_weight = 6
+            return [sorted(split(multiple, 3, i)) for i in range(3)]
+        self.assertEqual(parts(names), parts(reversed(names)))
 
     def test_the_used_splits_of_the_selection_hold_all_tasks(self):
         # the run weighs 4 of 4 splits, but the workflow started only the 2 splits that the selection gave

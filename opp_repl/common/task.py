@@ -709,10 +709,17 @@ class ErroneousTask(Task):
         1/0
 
 def get_split_task_id(task):
-    """Returns a string that identifies a task in the split of a task list: its description, or for a task list the ids of its tasks."""
+    """
+    Returns a string that identifies a task in the split of a task list, the same on each machine: the name of
+    a test in the test map (for an opp test, the path of its .test file), else the parameters of the task (for a
+    simulation test, its folder, config and limits), else its description; for a task list, the ids of its
+    tasks. The description alone does not identify a test: each opp test has the description "test".
+    """
     if hasattr(task, "tasks"):
         return type(task).__name__ + "[" + "|".join(sorted(get_split_task_id(t) for t in task.tasks)) + "]"
-    return task.get_description()
+    if hasattr(task, "get_test_map_name"):
+        return task.get_test_map_name()
+    return task.get_parameters_string() or task.get_description()
 
 def get_split_used(split_count, selected_weight, total_weight):
     """Returns the number of splits (from 1 to *split_count*) that a selection of *selected_weight* seconds out of *total_weight* seconds takes."""
@@ -839,7 +846,8 @@ class MultipleTasks:
                 this task list has a ``split_total_weight`` > 0 (see :py:func:`opp_repl.test.test_map.select.apply_test_map_options`),
                 the tasks go to the first ``used`` slices by the LPT rule (see :py:func:`get_split_plan`), where
                 ``used`` is the part of ``split_count`` that the selected weight takes of the total weight; a slice
-                from ``used`` on runs no task. Otherwise the slice holds every split_count-th task from this index,
+                from ``used`` on runs no task. Otherwise the slice holds every split_count-th task from this index
+                in the order of the task ids (see :py:func:`get_split_task_id`),
                 so that the slow tasks spread over the slices.
 
             split_used (integer or None):
@@ -864,7 +872,10 @@ class MultipleTasks:
                 _, bins = get_split_plan(split_count, [(get_split_task_id(task), task.split_weight) for task in all_tasks], total_weight, used=split_used)
                 self.tasks = [all_tasks[position] for position in sorted(bins[split_index])] if split_index < len(bins) else []
             else:
-                self.tasks = all_tasks[split_index::split_count]
+                # every split_count-th task in the order of the task ids, so that each job of a split run takes the same
+                # tasks: the order of the list can depend on the machine, for example the order of the files in a folder
+                order = sorted(range(len(all_tasks)), key=lambda position: (get_split_task_id(all_tasks[position]), position))
+                self.tasks = [all_tasks[position] for position in sorted(order[split_index::split_count])]
             try:
                 return MultipleTasks.run(self, context=context, progress=progress, index=index, count=count, **kwargs)
             finally:
