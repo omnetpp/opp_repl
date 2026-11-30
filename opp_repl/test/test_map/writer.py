@@ -313,7 +313,7 @@ def read_test_map_runs(map_folder, build_tables):
     for run_id in run_ids:
         run = runs[run_id]
         record = {name: run[name] for name in ("key", "kind", "working_directory", "ini_file", "config", "run_number", "sim_time_limit", "exit_code", "end", "sections")}
-        record.update(id=run_id, commit=run.get("commit") or header.get("commit"),
+        record.update(id=run_id, commit=run.get("commit") or header.get("commit"), elapsed_wall_time=run.get("elapsed"),
                       # is_normal_end() of the record gives the value of the map
                       profile=run["normal_end"], functions=sorted(data[run_id]["functions"]), files=sorted(data[run_id]["files"]),
                       ned_types=sorted(data[run_id]["ned_types"]), includes=sorted(data[run_id]["includes"]))
@@ -501,7 +501,9 @@ def write_test_map(records, build_tables, root_folder, output_folder, header=Non
                               "config": record["config"], "run_number": record["run_number"], "sim_time_limit": record["sim_time_limit"],
                               "exit_code": record["exit_code"], "end": record["end"], "normal_end": is_normal_end(record), "sections": record["sections"],
                               # the commit of the record: an updated map keeps the runs of the old map (15.6 of the plan)
-                              "commit": record.get("commit") or (header or {}).get("commit")}
+                              "commit": record.get("commit") or (header or {}).get("commit"),
+                              # the wall time of the run in seconds, for the split of a run by time; old maps have none
+                              "elapsed": record.get("elapsed_wall_time")}
         if record["kind"] == "fingerprint":
             for ingredients in record["ingredients"] if "ingredients" in record else get_fingerprint_ingredients(record["args"]):
                 tests["fingerprint"][record["key"] + ":" + ingredients] = [record["id"]]

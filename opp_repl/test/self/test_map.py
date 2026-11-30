@@ -235,6 +235,8 @@ class WriterTestCase(unittest.TestCase):
                       "ini_file": "omnetpp.ini", "config": f"C{index}", "run_number": 0, "sim_time_limit": "1s",
                       "args": ["opp_run", "--fingerprint", "1234-5678/tplx,0000-0000/~tNl"], "exit_code": 1 if index == 2 else 0,
                       "end": {"text": None, "event": None, "sim_time": None}, "profile": True, "ned_types": ["x.Net"], "sections": [f"Config C{index}", "General"]}
+            if index == 1:
+                record["elapsed_wall_time"] = 2.5
             with open(os.path.join(folder, "run.json"), "w") as f:
                 json.dump(record, f)
         self.build_tables = {"functions": [["_Z1fv", "src/a/A.cc", 10, 20], ["_Z1gv", "src/a/A.cc", 30, 40], ["_Z1hv", "src/a/A.h", 5, 6], ["_Z1kv", "src/a/A.cc", 50, 60]],
@@ -250,6 +252,11 @@ class WriterTestCase(unittest.TestCase):
         import json
         with open(os.path.join(self.map_folder, path)) as f:
             return json.load(f)
+
+    def test_the_runs_keep_their_elapsed_time_and_old_records_have_none(self):
+        runs = self.read("runs.json")
+        self.assertEqual(runs["r000000001"]["elapsed"], 2.5)
+        self.assertIsNone(runs["r000000000"]["elapsed"])
 
     def test_functions_and_their_runs(self):
         functions = self.read("src/a/A.cc.json")["functions"]
