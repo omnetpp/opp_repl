@@ -1274,6 +1274,18 @@ the tool and passes with it. The earlier check of the pull request step changed 
 The scheduled run of 02:17 UTC did not start on 2026-11-28; GitHub can drop or delay a scheduled
 run under load. The push of af4d8e2958 changes the fingerprint workflow, so its run is a full run.
 
+A fourth defect showed on 2026-11-29: the first scheduled weekly run (46317570772, INET
+837e2876fa, started at 22:24 UTC instead of 16:00) failed in the jobs statistical-0,
+statistical-1 and chart, so the jobs `Test map` and `report` did not run and nothing was
+published. `opp_checkout_test_baselines` stopped with "No mark of the statistical baseline
+repository names an ancestor of 837e2876fa…, and no ancestor has a ref". The trailer form of the
+baselines (INET 25bb4dee13, 2026-11-26) needs the ancestors of the base, but the tests job of
+`coverage-tests.yml` made a shallow clone of one commit. The other workflows that use the
+baselines already have `fetch-depth: 0`. INET PR #1515 gives the checkout `fetch-depth: 0` and
+`filter: blob:none`; a local resolve fails in a shallow clone and passes in a full clone. The
+user decided to complete the weekly run by hand: a manual run on `master` after the landing, and
+then the commands of its Publish step, because a manual run does not publish.
+
 The check before the push (2026-11-27, step 1 of the landing). The folder
 `/var/tmp/claude-coverage-build/p5/check` has the layout of the CI workspace: omnetpp
 `origin/omnetpp-6.x` a2a6c68a91 with the configure options of `build-omnetpp.sh`, INET
@@ -1328,11 +1340,22 @@ from a `pip install` of git, as in CI. The results:
   `/coverage` that INET ignores) together with the weekly map, in INET e99b616741.
 - [x] Rule H6: a change of a CI file selects all tests (5.6), 6f88d0c; INET `inet.opp` adds
   `ci_files=[r"^_scripts/github/"]` (8e5c18d1f5).
-- [ ] Calibrate the store of simulation-time limits of D2c. No CI job does it: a test workflow only
+- [x] Calibrate the store of simulation-time limits of D2c. No CI job does it: a test workflow only
   tests, and the author makes stored values on their own machine (the user, 2026-11-23, about the
   baselines). The local values of INET 184493ebeb stay. If the smoke tests of the weekly coverage
   run of 2026-11-29 take too long or stop too early on the CI runner, the author calibrates again
   with `opp_update_smoke_test_sim_time_limits`, with a factor for the speed of the runner.
+  - No new calibration is necessary (2026-11-30, the smoke job of run 46317570772 in coverage
+    mode, INET 837e2876fa). The records of its 945 runs show:
+    - 412 runs with a stored value and 519 runs with `null` got to their simulation-time limit;
+    - the 30 s safety stop ended no run;
+    - 3 configs that the store does not have (`hierarchical` Hosts1280 and Hosts256, and
+      `ipv4largenet`) stopped at the 1 s CPU limit at t=0, because their calibration run does not
+      get past the initialization;
+    - 11 runs are the expected SKIP.
+  - The smoke step took 19 minutes. A run took 4.6 s in the median and 5.9 s at the 90th
+    percentile, and about 2.4 s of each run is the start of the process. The slowest runs are
+    Hosts1280 (187 s, always selected) and 4 `hierarchical99` configs with `null` (about 83 s each).
 - [x] R6 v2 (D10, 5.1), before the pull request jobs (d02bfb9).
 - [x] R6 v3 (5.1): macros, constants and an `#include` of a header that the translation unit
   includes already. Measure it with the replays of the fingerprint tests and of the opp kinds.
