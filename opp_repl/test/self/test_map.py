@@ -369,8 +369,17 @@ class WriterTestCase(unittest.TestCase):
         self.assertFalse(is_normal_end(record))
         record["end"]["text"] = "Simulation time limit reached -- at t=0.5s, event #10"
         self.assertTrue(is_normal_end(record))
-        # a run whose NED types are not known, for example of a %testprog program
+        # a run whose NED types are not known
         self.assertFalse(is_normal_end(dict(record, ned_types=None)))
+
+    def test_the_run_of_an_own_program_ends_normally_only_with_exit_code_0(self):
+        # a %testprog program, for example of a packetdrill test: no NED types, rule N6 selects it for a NED change
+        record = {"exit_code": 0, "profile": True, "sections": [], "ned_types": None, "own_program": True, "end": {"text": None}}
+        self.assertTrue(is_normal_end(record))
+        # the exit code of the program shows whether each of its processes ended without an error
+        self.assertFalse(is_normal_end(dict(record, exit_code=2)))
+        # no process wrote a profile, for example a skip without inet-gpl or a process that a timeout killed
+        self.assertFalse(is_normal_end(dict(record, profile=False)))
 
     def test_a_run_that_stops_at_an_error_ended_normally(self):
         # an error that a test expects, or the prompt of an interactive config, with the profile that the process writes at
@@ -460,6 +469,18 @@ class WriterTestCase(unittest.TestCase):
         records[2] = dict(records[2], kind="chart", key="chart:examples/x/omnetpp.ini:C2:#0:1s")
         runs = self.assert_same_map_again(records, members={"chart": {"chart:examples/x/r.anf:1": ["chart:examples/x/omnetpp.ini:C2:#0:1s"]}})
         self.assertEqual(runs[1]["includes"], ["src/a/A.h", "tests/unit/Support.h"])
+
+    def test_the_run_of_an_own_program_keeps_its_field_in_the_map(self):
+        import json
+        records = read_test_map_records([self.records_folder])
+        records[1] = dict(records[1], kind="protocol", key="protocol:tests/protocol/x/P.test", ini_file=None, sections=[], ned_types=None, own_program=True)
+        runs = self.assert_same_map_again(records)
+        self.assertEqual([run["own_program"] for run in runs], [False, True, False])
+        self.assertEqual(runs[1]["ned_types"], None)
+        self.assertEqual([is_normal_end(run) for run in runs], [True, True, True])
+        with open(os.path.join(self.folder.name, "first", "runs.json")) as f:
+            map_runs = json.load(f)
+        self.assertEqual([run_id for run_id, run in map_runs.items() if run.get("own_program")], [records[1]["id"]])
 
     def test_the_build_tables_of_another_commit_are_refused(self):
         build_tables = dict(self.build_tables, functions=[["_Z1fv", "src/a/A.cc", 11, 20]] + self.build_tables["functions"][1:])

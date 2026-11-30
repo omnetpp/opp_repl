@@ -240,6 +240,7 @@ declares each type. Option O1 (section 11) moves this to omnetpp.
 | N3 | `package.ned` (package, `@namespace`) | the tests that used a type in the package or below it |
 | N4 | The NED path at C does not load (syntax error, duplicate type, a declared package that does not agree with the folder, as `NedResourceCache::addFile` of omnetpp checks) | all simulation tests, because each simulation loads all NED files |
 | N5 | NED file outside the NED path | rule F1 (data file) |
+| N6 | Any changed NED file in the NED path | the tests with their own program (`%testprog`), whose runs have no NED types: opp_repl does not know the program, so it cannot ask its processes for their NED types |
 
 ### 5.3 ini
 
@@ -1481,6 +1482,24 @@ from a `pip install` of git, as in CI. The results:
     update, split 0 builds only if the selection gives a test, which the sample almost always does;
     without the build tables of split 0, the job `test-map` writes no map, and the old map stays
     the newest map.
+- [x] The runs of the `%testprog` tests (step 9 of the INET plan `ci-turnaround.md`, 2026-12-01).
+  Facts: in the weekly INET map of 505449eb35, which has inet-gpl, the 306 packetdrill runs and
+  the 2 module tests that start `bin/inet` have a profile (552 and 920 source files with
+  functions) and a file trace, but no NED types. So their `normal_end` was false, and rule 4.3
+  selected them for each change. OMNeT++ takes no option from the environment, so opp_repl
+  cannot ask a program that it does not know for its NED types, and the selection uses the NED
+  types only in N1 to N3. The change: the record of such a test has `own_program`; the run ends
+  normally with a profile and exit code 0; rule N6 selects it for each changed NED file; and such
+  a run is never the shortest run of R4, because its end is the end of one of its processes.
+  The map has version 4, so an older opp_repl does not read a map without N6. The 3 packetdrill
+  runs with exit code 2 (expected FAIL, no end line) and a run without inet-gpl (a skip, no
+  profile) stay with 4.3. The self tests cover the normal end, the field in the map and in its
+  runs, N6, and the shortest run. Checked on a copy of the weekly map with `own_program` and the
+  new normal ends (the records are the same), with `--ignore-environment`, against the old code
+  and map: a change of a function body of AODV selects 3 instead of 306 protocol tests (the 3
+  runs of 4.3) and 8 instead of 10 module tests; a change of `TcpConnection::processTimer` 331
+  instead of 473 protocol tests (161 packetdrill tests by R2); a changed parameter of `Aodv.ned`
+  selects all 306 packetdrill tests and the 2 module tests by N6, as before by 4.3.
 - [ ] opp_ci: a selection option for branch runs.
 - [ ] Later: TR-CI-EVERY-COMMIT, with the selection of each commit of a pull request (15.3).
 

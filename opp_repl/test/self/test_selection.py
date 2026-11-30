@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import types
 import unittest
+import unittest.mock
 
 from opp_repl.test.test_map.changes import *
 from opp_repl.test.test_map.ndebug import *
@@ -386,6 +387,27 @@ class SelectionTestCase(unittest.TestCase):
             json.dump(runs, f)
         test_map = TestMap(self.map_folder)
         self.assertEqual(test_map.get_shortest_run(), 1 << test_map.run_ids.index("r1"))
+        # the run of a test with its own program is not the shortest run, also with fewer events
+        runs["r1"]["own_program"] = True
+        with open(os.path.join(self.map_folder, "runs.json"), "w") as f:
+            json.dump(runs, f)
+        self.assertEqual(TestMap(self.map_folder).get_shortest_run(), 1 << test_map.run_ids.index("r2"))
+
+    def test_a_ned_change_selects_the_runs_of_an_own_program(self):
+        # rule N6: r2 is the run of a test with its own program (%testprog), which has no NED types; a changed NED file
+        # whose types no run used selects it, and no other run
+        runs = json.loads(json.dumps(MAP_FILES["runs.json"]))
+        runs["r2"]["own_program"] = True
+        with open(os.path.join(self.map_folder, "runs.json"), "w") as f:
+            json.dump(runs, f)
+        self.test_map = TestMap(self.map_folder)
+        self.project.simulation_project.get_omnetpp_project = lambda: None
+        types = lambda texts, omnetpp_project, packages=None: ({path: {"inet.X"} for path in texts}, {})
+        with unittest.mock.patch("opp_repl.test.test_map.select.read_ned_declared_types", types), \
+             unittest.mock.patch("opp_repl.test.test_map.select._check_ned_duplicates", lambda *args: None):
+            selected, selection = self.select({"src/X.ned": "package inet;\nsimple X {}\n"})
+        self.assertEqual(selected, {"r2"})
+        self.assertEqual([reason.rule for _, reason in selection.entries], ["N6"])
 
     def test_the_names_of_lambdas(self):
         from opp_repl.test.test_map.select import _is_lambda

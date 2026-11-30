@@ -125,7 +125,11 @@ project files that the own code of the test includes, from the `.d` files of the
 test program. Its key is the kind and the path of the `.test` file, for example
 `unit:tests/unit/Checksum_1.test`. The packet test is one program of its own,
 with the key `packet:tests/packet`. A `%testprog` test can start another
-program, so its record has no NED types, and it does not count as a normal end.
+program, which opp_repl does not know, so its record has no NED types and has
+the field `own_program`. For such a run, each changed NED file selects the test
+(rule N6) in place of its NED types, and the run counts as a normal end only
+with exit code 0: the program can start more than one process, and only an exit
+code 0 shows that each of them ended without an error and wrote its profile.
 
 A chart test draws a chart of an `.anf` file from the results of the
 simulations of the folder of the file. Its simulations write the records, with
@@ -193,7 +197,7 @@ file tells which runs used which part of the source file of the same name:
 | `examples/.../omnetpp.ini.json` | `sections`: for each section, the runs whose section chain has it |
 | `<path>.json` of another file | `data`: the runs that read or examined the file (only files that git tracks), or that looked it up and did not find it |
 | `<folder>/index.json` | the number of runs that used something below the folder, for each kind; `listed`: the runs that listed the folder |
-| `runs.json` | for each run: its key, exit code, end, section chain, `normal_end`, and `commit`, the commit of its record |
+| `runs.json` | for each run: its key, exit code, end, section chain, `normal_end`, and `commit`, the commit of its record; `own_program` for the run of a `%testprog` test |
 | `tests.json` | for each test kind and test key: its runs |
 | `emitter-sets.json` | the sets of more than 20 translation units that emit a function, by id |
 | `release-only.json` | the blocks that only a release build compiles, with their names, the project files that they include, and their runs (see below) |
@@ -203,8 +207,10 @@ file tells which runs used which part of the source file of the same name:
 A set of runs is `"all"`, `{"except": [run ids]}` if it holds more than half
 of the runs, or a list of run ids. Each map file has one JSON value on each
 line, so that a git diff of two maps shows one function or one key on each
-line. This is version 3 of the map; version 2 had no `release-only.json`, and
-version 1 had only the number of more than 20 translation units.
+line. This is version 4 of the map; in version 3, the run of a `%testprog` test
+had no `own_program` and did not count as a normal end; version 2 had no
+`release-only.json`, and version 1 had only the number of more than 20
+translation units.
 
 The release-only blocks are the branches of the preprocessor conditionals that
 a release build compiles and a debug or coverage build does not, for example
@@ -386,7 +392,7 @@ selection, but not a wrong one.
 | file of the support library of a kind (`lib_folder`, else `<test_folder>/lib`) or of the folder of a binary test | all tests of that kind |
 | C++ file, the body of a `constexpr` function or of a function with a deduced return type | as outside the function bodies |
 | `.msg` file | as its generated `_m.h` header; a new or removed `.msg` file selects all tests |
-| NED file | the tests that used a type of the file; for a new type, also the tests that used a type with the same simple name; for `package.ned`, all types of the package |
+| NED file | the tests that used a type of the file; for a new type, also the tests that used a type with the same simple name; for `package.ned`, all types of the package; also the tests with their own program (`%testprog`), whose runs have no NED types |
 | NED file that omnetpp cannot load: a syntax error, a type that another file declares too, a package that does not agree with the folder | all tests |
 | ini file | the tests whose section chain has a changed section, also for a change of a key that opp_repl reads from a comment (`#expected-result`, `#abstract`, `#emulation`, `#bounded`); for a change of iteration variables, `repeat` or `constraint`, all tests of the ini file; the tests whose ini file includes the file |
 | fingerprint store | the tests whose entry changed, without the timestamp |
@@ -459,7 +465,8 @@ the sample for check V5.
   changed header, rule R4 does not take such a constructor or destructor, which
   every run uses, for a reason to select all tests; the shortest run tests it.
   "Every run" here means every run that ended normally: a run that did not, for
-  example a packetdrill test, can have no records, and rule 4.3 selects it.
+  example a packetdrill test without inet-gpl, has no profile, and rule 4.3
+  selects it.
   The assumption: a run sees a change of such a function only through the
   state of its object, which the run reads with another function that R4 sees.
   The writer of the map marks such a function from its mangled name. The
@@ -470,7 +477,8 @@ the sample for check V5.
   the misses. A function of all runs that is not a constructor or destructor,
   for example a registry function, still selects all tests.
 - A run that does not end normally (no profile, no section chain, no NED
-  types, or a CPU-time or real-time limit stopped it) has `normal_end` false in
+  types except for the run of a `%testprog` test with exit code 0, or a
+  CPU-time or real-time limit stopped it) has `normal_end` false in
   `runs.json`, and the selection always selects it. A run that ends with an
   error, for example one that a test expects, ends normally: it stops at the
   same point each time, and the process writes its profile when it exits. A

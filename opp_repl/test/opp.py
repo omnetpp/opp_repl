@@ -241,8 +241,10 @@ class OppTestTask(TestTask):
         recorder.write(subprocess_result.returncode, args, output_folders=[os.path.relpath(test_directory, root_folder)], harness_folders=harness_folders,
                        fields={"working_directory": os.path.relpath(self.working_directory, root_folder),
                                "end": read_end_of_run(output),
-                               # the NED types of a %testprog program are not known
+                               # the NED types of a %testprog program are not known, and rule N6 of the selection
+                               # takes the place of the NED types (see is_normal_end())
                                "ned_types": None if self.has_testprog() else read_ned_types_file(test_directory),
+                               "own_program": self.has_testprog(),
                                "includes": get_build_includes(test_directory, root_folder)})
 
 # the wrapper of a test program for the test map: it moves the lines of the instantiated NED types

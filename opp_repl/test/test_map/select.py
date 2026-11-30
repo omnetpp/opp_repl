@@ -488,14 +488,20 @@ class TestMap:
     def get_abnormal_runs(self):
         return sum(1 << index for index, run_id in enumerate(self.run_ids) if not self.runs[run_id].get("normal_end", True))
 
+    def get_own_program_runs(self):
+        """Returns the runs of the opp tests with their own program (``%testprog``), which have no NED types (rule N6)."""
+        return sum(1 << index for index, run_id in enumerate(self.run_ids) if self.runs[run_id].get("own_program", False))
+
     def get_shortest_run(self):
         """
         Returns the bit of the run with exit code 0 that ended normally with the fewest events, or 0 for a
         map without one. A run with another exit code stops early, for example at an error in the
-        initialization, and its end has no event number.
+        initialization, and its end has no event number. The run of a test with its own program is not
+        the shortest run: its end, if any, is the end of one of its processes.
         """
         events = lambda index: ((self.runs[self.run_ids[index]].get("end") or {}).get("event") or 0, index)
-        normal = [index for index, run_id in enumerate(self.run_ids) if self.runs[run_id].get("normal_end", True) and self.runs[run_id].get("exit_code", 0) == 0]
+        normal = [index for index, run_id in enumerate(self.run_ids) if self.runs[run_id].get("normal_end", True) and self.runs[run_id].get("exit_code", 0) == 0
+                  and not self.runs[run_id].get("own_program", False)]
         return 1 << min(normal, key=events) if normal else 0
 
 #
@@ -1183,6 +1189,8 @@ def _select_ned(selection, changes, project):
         for run_set in entry.get("types", {}).values():
             bits |= test_map.bits(run_set)
         selection.add(bits, "N1", path, "a type of the file changed")
+        # the runs of the tests with their own program have no NED types, so each changed NED file selects them
+        selection.add(test_map.get_own_program_runs(), "N6", path, "the run of a test with its own program (%testprog) has no NED types")
         before = old_types.get(path, set())
         after = new_types.get(path, set())
         added = after - before

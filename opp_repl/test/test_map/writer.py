@@ -47,7 +47,7 @@ __sphinx_mock__ = True # ignore this module in documentation
 
 _logger = logging.getLogger(__name__)
 
-TEST_MAP_VERSION = 3
+TEST_MAP_VERSION = 4
 
 def read_test_map_records(records_folders):
     """Returns the complete records (the ``run.json`` of each run) of the records folders, sorted by run id. A later folder wins for the same run id."""
@@ -66,6 +66,13 @@ def is_normal_end(record):
     types, and no CPU-time or real-time limit stopped it. Where such a limit stops a run depends on
     the machine, so the record does not show what the run of a test uses.
 
+    The run of an opp test with its own program (``%testprog``, the field ``own_program``) has no NED
+    types: opp_repl does not know the program, so it cannot ask the processes of the program for their
+    NED types. Rule N6 of the selection selects such a run for each changed NED file, in place of the
+    NED types. Such a run ends normally only with exit code 0: the program can start more than one
+    process, and only an exit code 0 of the program shows that each process ended without an error
+    and wrote its profile.
+
     An exit code other than 0 is a normal end too, for example an error that a test expects or the
     prompt for user input of an interactive config. The run stops at the same point each time, and
     the process writes its profile when it exits, so the record shows all code that the run used. A
@@ -74,7 +81,8 @@ def is_normal_end(record):
     selection misses because of it.
     """
     text = (record.get("end") or {}).get("text") or ""
-    return bool(record["profile"]) and record["sections"] is not None and record.get("ned_types") is not None \
+    ned_types = record.get("ned_types") is not None or (record.get("own_program", False) and record["exit_code"] == 0)
+    return bool(record["profile"]) and record["sections"] is not None and ned_types \
         and not text.startswith(("CPU time limit reached", "Realtime limit reached"))
 
 def get_fingerprint_ingredients(args):
@@ -316,7 +324,8 @@ def read_test_map_runs(map_folder, build_tables):
         record.update(id=run_id, commit=run.get("commit") or header.get("commit"), elapsed_wall_time=run.get("elapsed"),
                       # is_normal_end() of the record gives the value of the map
                       profile=run["normal_end"], functions=sorted(data[run_id]["functions"]), files=sorted(data[run_id]["files"]),
-                      ned_types=sorted(data[run_id]["ned_types"]), includes=sorted(data[run_id]["includes"]))
+                      ned_types=None if run.get("own_program") else sorted(data[run_id]["ned_types"]), includes=sorted(data[run_id]["includes"]),
+                      own_program=run.get("own_program", False))
         if run["kind"] == "fingerprint":
             record["ingredients"] = ingredients[run_id]
         records.append(record)
@@ -504,6 +513,9 @@ def write_test_map(records, build_tables, root_folder, output_folder, header=Non
                               "commit": record.get("commit") or (header or {}).get("commit"),
                               # the wall time of the run in seconds, for the split of a run by time; old maps have none
                               "elapsed": record.get("elapsed_wall_time")}
+        if record.get("own_program"):
+            # rule N6 of the selection: the run has no NED types (map version 4)
+            runs[record["id"]]["own_program"] = True
         if record["kind"] == "fingerprint":
             for ingredients in record["ingredients"] if "ingredients" in record else get_fingerprint_ingredients(record["args"]):
                 tests["fingerprint"][record["key"] + ":" + ingredients] = [record["id"]]
@@ -692,7 +704,7 @@ def get_updated_test_map_records(simulation_project, old_map_folder, records, me
             new_data = _get_run_data(record, tracked_files, build_tables, old_entries)
             old_record = old_by_id[record["id"]]
             old_data = {"functions": {old_entries[name] for name in old_record["functions"]}, "functions that the old map does not have": set(),
-                        "files": set(old_record["files"]), "NED types": {qname for qname in old_record["ned_types"] if qname in build_tables["ned_types"]},
+                        "files": set(old_record["files"]), "NED types": {qname for qname in old_record["ned_types"] or [] if qname in build_tables["ned_types"]},
                         "sections": old_record["sections"], "includes": set(old_record["includes"]), "end": (old_record["exit_code"], old_record["end"])}
             run_differences = _compare_run_data(new_data, old_data)
             if run_differences:
