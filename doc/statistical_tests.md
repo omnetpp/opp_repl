@@ -15,13 +15,29 @@ This DataFrame is compared row-by-row against a stored baseline.  The test
 detects:
 
 - **Missing or extra rows** — scalars present only in the baseline or only
-  in the current run.
+  in the current run.  A row is missing or extra when its key (`experiment`,
+  `measurement`, `replication`, `module`, `name`) is on one side only, whatever
+  its value.
 - **Changed values** — any scalar whose value differs from the baseline.
 
 When differences are found, a **relative error** is computed for each
 changed scalar using an unbounded symmetric formula.  The differences are
 sorted by descending absolute relative error, and the worst offender is
 shown in the result's `reason` string.
+
+Infinite and `nan` values are values like any other:
+
+- `inf` against the same `inf` is equal.  A scalar that goes to or from `inf`
+  is a changed value with the infinite errors `absolute_error = inf`,
+  `relative_error = inf` and `unbounded_relative_error = inf` or `-inf` by the
+  sign of the change.
+- `nan` against `nan` is equal.  `nan` against a number is a changed value, not
+  a missing row, and its errors are `NaN`: the error of a value that is not a
+  number has no size.  Such a row sorts after the rows with an error that has a
+  size.
+- The worst offender is the changed row with the largest absolute unbounded
+  error among the rows with an error that has a size, or the first changed row
+  when no row has one.
 
 ## Baseline storage
 
@@ -178,6 +194,7 @@ Small floating-point differences can be ignored by setting a threshold:
 run_statistical_tests(unbounded_relative_error_threshold=1e-6)
 ```
 
+A difference with an infinite or a `NaN` error is never below the threshold.
 When all differences fall below the threshold the result is `PASS`.
 The `reason` string is a comma-joined summary of the comparison
 counters, e.g.:

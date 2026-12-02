@@ -286,19 +286,37 @@ def read_dependency_file(file_path):
     dependency_files[file_path] = (modification_time, result)
     return result
 
+def _is_same_value(old, new):
+    """Two values are the same when they are equal numbers, including two infinities of the same
+    sign, or when both are NaN."""
+    return old == new or (math.isnan(old) and math.isnan(new))
+
 def relative_error(old, new):
-    if old != 0:
-        return abs(new - old) / abs(old)
-    else:
-        return float("inf") if new != 0 else 0.0
+    """``|new - old| / |old|``: ``0.0`` for the same values, ``inf`` when ``old`` is zero or infinite
+    and ``new`` is another value, and NaN when exactly one of the values is NaN."""
+    if _is_same_value(old, new):
+        return 0.0
+    if math.isnan(old) or math.isnan(new):
+        return float("nan")
+    if old == 0 or math.isinf(old):
+        return float("inf")
+    return abs(new - old) / abs(old)
 
 def symmetric_relative_error(old, new):
-    denom = abs(old) + abs(new)
-    if denom == 0:
+    """``2 * (new - old) / (|old| + |new|)``, in the range from -2 to 2: ``0.0`` for the same values,
+    ``+2`` or ``-2`` by the sign of ``new - old`` when one of the values is infinite and the values
+    are different, and NaN when exactly one of the values is NaN."""
+    if _is_same_value(old, new):
         return 0.0
-    return 2 * (new - old) / denom
+    if math.isnan(old) or math.isnan(new):
+        return float("nan")
+    if math.isinf(old) or math.isinf(new):
+        return math.copysign(2.0, new - old)
+    return 2 * (new - old) / (abs(old) + abs(new))
 
 def unbounded_relative_error(old, new):
+    """The symmetric relative error mapped to the range from ``-inf`` to ``inf`` with ``2 * atanh(e / 2)``.
+    NaN when exactly one of the values is NaN."""
     e = symmetric_relative_error(old, new)
     if e >= 2:
         return float("inf")
@@ -616,6 +634,7 @@ def is_running_in_sandbox():
     return True
 
 _KEY_COLUMNS = ['experiment', 'measurement', 'replication', 'module', 'name']
+_SIDE_COLUMN = '_side'
 
 class ScalarComparisonResult:
     """Result of comparing two scalar DataFrames.
@@ -744,6 +763,11 @@ def compare_scalar_dataframes(
     (symmetric atanh-based metric).  Rows are sorted by descending
     ``|unbounded_relative_error|``.
 
+    A row is on one side only when its key columns are on one side only, whatever its value.
+    Two NaN values, and two equal infinities, are the same value. A value that goes to or from
+    an infinity has infinite errors; a NaN value against a number has NaN errors, and such a row
+    is never below ``unbounded_relative_error_threshold``.
+
     The returned result is symmetric in naming: instead of ``added`` and
     ``removed``, the only-side frames are exposed as ``only<suffixes[0]>``
     and ``only<suffixes[1]>`` (e.g. ``only_1``/``only_2`` for default
@@ -821,15 +845,15 @@ def compare_scalar_dataframes(
             suffixes=suffixes,
         )
 
-    merged = df_1_eff.merge(df_2_eff, on=_KEY_COLUMNS, how='outer', suffixes=suffixes)
+    merged = df_1_eff.merge(df_2_eff, on=_KEY_COLUMNS, how='outer', suffixes=suffixes, indicator=_SIDE_COLUMN)
 
     # --- separate only-side and changed -----------------------------------
-    only_a = merged[merged[value_col_1].notna() & merged[value_col_2].isna()].copy()
-    only_b = merged[merged[value_col_1].isna() & merged[value_col_2].notna()].copy()
-    df = merged[
-        merged[value_col_1].notna() & merged[value_col_2].notna() &
-        (merged[value_col_1] != merged[value_col_2])
-    ].copy()
+    # The side of a row comes from the merge and not from its values: a NaN value is a value, not a missing row.
+    only_a = merged[merged[_SIDE_COLUMN] == "left_only"].drop(columns=_SIDE_COLUMN)
+    only_b = merged[merged[_SIDE_COLUMN] == "right_only"].drop(columns=_SIDE_COLUMN)
+    both = merged[merged[_SIDE_COLUMN] == "both"].drop(columns=_SIDE_COLUMN)
+    same_value = (both[value_col_1] == both[value_col_2]) | (both[value_col_1].isna() & both[value_col_2].isna())
+    df = both[~same_value].copy()
 
     # --- error columns (always computed) ----------------------------------
     df["absolute_error"] = df.apply(
@@ -873,7 +897,9 @@ def compare_scalar_dataframes(
     # --- threshold --------------------------------------------------------
     num_below_threshold = 0
     if unbounded_relative_error_threshold is not None and not df.empty:
-        above_mask = df["unbounded_relative_error"].abs() >= unbounded_relative_error_threshold
+        # a NaN error (a NaN value against a number) has no size, so it is not below the threshold
+        error = df["unbounded_relative_error"].abs()
+        above_mask = (error >= unbounded_relative_error_threshold) | error.isna()
         num_below_threshold = int((~above_mask).sum())
         df = df[above_mask]
 

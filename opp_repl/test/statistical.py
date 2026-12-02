@@ -117,9 +117,9 @@ class StatisticalTestTaskResult(SimulationTestTaskResult):
         if not comparison.different.empty:
             parts.append(f"{len(comparison.different)} different")
             df = comparison.different
-            id = df["unbounded_relative_error"].idxmax()
-            if math.isnan(id):
-                id = next(iter(df.index), None)
+            # the rows with a NaN error (a NaN value against a number) have no size, and idxmax() of pandas 3 raises when all errors are NaN
+            sized_errors = df["unbounded_relative_error"].abs().dropna()
+            id = sized_errors.idxmax() if not sized_errors.empty else df.index[0]
             detail = df.loc[id].to_string()
             detail = re.sub(r" +", " = ", detail)
             detail = re.sub(r"\n", ", ", detail)
