@@ -512,6 +512,14 @@ class SelectionTestCase(unittest.TestCase):
         self.assertEqual(list(probe(tests=[one], selected=[three]).selected), [three, one])
         # no test of the map: all tests
         self.assertIs(probe(kind="smoke").everything, reason)
+        # a run that ended with an error (the store can expect it) comes after a run with the exit code 0
+        self.test_map.runs["r2"]["exit_code"] = 1
+        self.assertEqual(list(probe().selected), [one])
+        # the exit code comes before the time: r3 has no time
+        self.assertEqual(list(probe(tests=[two, three]).selected), [three])
+        # without a test whose runs ended with the exit code 0, the shortest test
+        self.test_map.runs["r3"]["exit_code"] = 1
+        self.assertEqual(list(probe(tests=[two, three]).selected), [two])
 
     def test_a_kind_with_a_probe_of_its_ci_jobs(self):
         project = FakeProject(self.root)

@@ -1732,7 +1732,8 @@ def _add_probe(kind_selection, test_map, reason):
     # tests of the kind, so a changed CI file that its CI jobs use needs only a run of these jobs with a test, in which
     # each job does all its steps. A selected test of the other rules, or a test that the map does not know, gives that
     # run; else the probe is the test of the map with the shortest time (at C, if the tests at C are known), and without
-    # such a test, all tests of the kind.
+    # such a test, all tests of the kind. A test whose runs all ended with the exit code 0 comes first: the run of a test
+    # that expects an error stops early, so it is often the shortest, but it does not check a fingerprint or a result.
     kind_selection.probe = reason
     known = test_map.tests.get(kind_selection.kind, {})
     tests_at_target = set(kind_selection.tests) if kind_selection.tests is not None else None
@@ -1745,7 +1746,10 @@ def _add_probe(kind_selection, test_map, reason):
     if not weights:
         kind_selection.everything = reason
         return
-    key = min(weights, key=lambda key: (weights[key] is None, weights[key] or 0.0, key))
+    runs = test_map.tests.get(kind_selection.kind, {})
+    def exits_normally(key):
+        return all(test_map.runs.get(run_id, {}).get("exit_code") == 0 for run_id in runs.get(key, [])) and bool(runs.get(key))
+    key = min(weights, key=lambda key: (not exits_normally(key), weights[key] is None, weights[key] or 0.0, key))
     kind_selection.selected[key] = [Reason(reason.rule, reason.path, reason.detail + ": the test with the shortest time in the map", reason.side)]
 
 def _get_kind_reasons(kind, project, sides, kind_environment):

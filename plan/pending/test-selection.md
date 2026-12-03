@@ -1530,6 +1530,13 @@ from a `pip install` of git, as in CI. The results:
     `test_map_repository`, and `test_selection` of a kind. Before, the INET pull request of step 16,
     which adds `.github/actions/` to `ci_files` and `ci_probe` to each kind, selected all tests
     (R11 and E5). A moved pin with a changed `test_selection` still selects by E2 and E3.
+  - [x] On GitHub, the first CI pull request with the probe (INET #1573) failed: the shortest
+    fingerprint test of the map was the half-duplex run of `ethernet-nonstandardspeed.ini` at 5 Gbps,
+    which the store expects to stop with an ERROR, and as the only selected ingredient of its group
+    it was an unexpected ERROR. A full run counts the same run as an expected ERROR. Two repairs:
+    a single fingerprint test checks a failed run against the store (2a0ae28), and the probe takes a
+    test whose runs all ended with the exit code 0 first, so that it also checks a fingerprint or a
+    result. With the map of f0aa4f2fec, the probe is now the full-duplex run at 500 kbps (PASS).
 - [ ] opp_ci: a selection option for branch runs.
 - [ ] Later: TR-CI-EVERY-COMMIT, with the selection of each commit of a pull request (15.3).
 
