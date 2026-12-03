@@ -1547,6 +1547,17 @@ from a `pip install` of git, as in CI. The results:
   count the shared runs of the chart tests once, as for the fingerprint tests. With the map, 3 splits
   get [110, 88, 88] min of run time and 6 splits [110, 47, 35, 31, 31, 31]: more than 3 splits do not
   shorten the longest job.
+  - [x] Defect: the inputs of an `.anf` file can name another folder (2026-12-03). In the group of
+    INET #1574, the split with `showcases/tsn/gatescheduling/sat/SatShowcase.anf` did not run the
+    simulations of `../eager`, and its chart "Comparison of Eager and SAT" got "The result filter
+    returned no data". Before the split, each split ran all simulations, so the defect showed only in
+    a selection of the SAT chart alone, and the map did not hold the eager runs as members of the SAT
+    charts. Facts: INET has 240 input patterns in `.anf` files; 239 are `results/...` and one is
+    `../eager/results/Eager-#0.vec`. The repair: the folders of a chart test are the folder of its
+    `.anf` file and the folder of each input up to its `results` part (`get_analysis_simulation_folders`).
+    The collection of the simulations, the split, the selection and the members in the map use all
+    these folders, and so does the chart update. On the INET tree: 2 of 330 chart tests read 2 folders,
+    and the 6 splits run 13820 simulations of 13819 (the eager run twice).
 - [ ] opp_ci: a selection option for branch runs.
 - [ ] Later: TR-CI-EVERY-COMMIT, with the selection of each commit of a pull request (15.3).
 
