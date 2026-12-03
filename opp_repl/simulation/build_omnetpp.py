@@ -1366,7 +1366,7 @@ def build_omnetpp(build_engine=None, **kwargs):
     return build_function(**kwargs)
 
 
-def build_omnetpp_using_makefile(omnetpp_project=None, mode="release", **kwargs):
+def build_omnetpp_using_makefile(omnetpp_project=None, mode="release", target=None, **kwargs):
     """
     Builds OMNeT++ by running ``make`` in the OMNeT++ root directory.
 
@@ -1377,16 +1377,21 @@ def build_omnetpp_using_makefile(omnetpp_project=None, mode="release", **kwargs)
         mode (str):
             Build mode for the output binaries (``release``, ``debug``,
             ``sanitize``, ``coverage``, ``profile``).
+
+        target (str):
+            The make target, for example ``"base"`` for the libraries and
+            ``opp_run`` without the samples. If unspecified, ``make`` builds
+            its default target, which also builds the samples.
     """
     if omnetpp_project is None:
         raise RuntimeError("omnetpp_project is required")
     omnetpp_project.ensure_mounted()
     omnetpp_project.ensure_configured()
     root = omnetpp_project.get_root_path()
-    if omnetpp_project.is_build_up_to_date(mode=mode):
+    if omnetpp_project.is_build_up_to_date(mode=mode, target=target):
         return
     env = omnetpp_project.get_env()
-    args = ["make", "MODE=" + mode, "-j", str(multiprocessing.cpu_count())]
+    args = ["make", "MODE=" + mode, "-j", str(multiprocessing.cpu_count())] + ([target] if target else [])
     _logger.info("Building OMNeT++ in %s mode at %s started", mode, root)
     if omnetpp_project.opp_env_workspace:
         opp_env_project = omnetpp_project.opp_env_project or omnetpp_project.name
@@ -1667,7 +1672,7 @@ def clean_omnetpp_using_tasks(omnetpp_project=None, mode="release", concurrent=T
     return top_task.run(**kwargs)
 
 
-def build_omnetpp_using_tasks(omnetpp_project=None, mode="release", concurrent=True, **kwargs):
+def build_omnetpp_using_tasks(omnetpp_project=None, mode="release", concurrent=True, target=None, **kwargs):
     """
     Build the OMNeT++ source tree using per-file tasks.
 
@@ -1678,6 +1683,9 @@ def build_omnetpp_using_tasks(omnetpp_project=None, mode="release", concurrent=T
             Build mode: ``release``, ``debug``, ``sanitize``, ``coverage``, ``profile``.
         concurrent (bool):
             Whether per-component compile tasks may run in parallel.
+        target (str):
+            Ignored: the tasks always build the libraries and ``opp_run``,
+            which is the make target ``base``.
 
     Returns:
         The result of the top-level :py:class:`MultipleTasks`.

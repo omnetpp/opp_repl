@@ -182,14 +182,14 @@ class OmnetppProject:
         env.setdefault("CCACHE_COMPILERCHECK", "content")
         return env
 
-    def is_build_up_to_date(self, mode="release"):
+    def is_build_up_to_date(self, mode="release", target=None):
         if not self.has_root_path():
             return False
         root = self.get_root_path()
         if not os.path.isfile(os.path.join(root, "Makefile")):
             return False
         env = self.get_env()
-        args = ["make", "-q", "MODE=" + mode]
+        args = ["make", "-q", "MODE=" + mode] + ([target] if target else [])
         if self.opp_env_workspace:
             opp_env_project = self.opp_env_project or self.name
             shell_cmd = "cd " + shlex.quote(root) + " && " + shlex.join(args)
@@ -876,7 +876,9 @@ class SimulationProject:
             else:
                 opp = self.get_omnetpp_project()
                 if opp is not None:
-                    opp.build(mode=mode, build_engine=build_engine)
+                    # a simulation project needs the libraries and opp_run of OMNeT++ (the make target base), and
+                    # not its samples
+                    opp.build(mode=mode, build_engine=build_engine, target="base")
         import opp_repl.simulation.build
         return opp_repl.simulation.build.build_project(simulation_project=self, mode=mode, build_engine=build_engine, **kwargs)
 
