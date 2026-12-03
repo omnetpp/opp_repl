@@ -134,6 +134,17 @@ class FingerprintTestTask(SimulationTestTask):
                 print("Running " + self.simulation_task.get_parameters_string(**kwargs), end=" ", file=output_stream)
             return FingerprintTestTaskResult(task=self, result="SKIP", expected_result=self.test_result, reason="Correct fingerprint not found")
 
+    def run_protected(self, **kwargs):
+        # The base class gives a simulation that did not end with DONE the expected result of the simulation. The run of
+        # a group of ingredients checks each of its tasks with check_simulation_task_result, whose expected result is the
+        # result of the store, for example ERROR for a run that stops in its initialization; a group of one ingredient,
+        # for example after a selection, runs its task here, so the task checks such a run in the same way.
+        result = super().run_protected(**kwargs)
+        simulation_task_result = getattr(result, "simulation_task_result", None)
+        if simulation_task_result is not None and simulation_task_result.result != "DONE":
+            return self.check_simulation_task_result(simulation_task_result, **kwargs)
+        return result
+
     def check_simulation_task_result(self, simulation_task_result, **kwargs):
         expected_fingerprint = self.fingerprint
         expected_result = self.test_result
