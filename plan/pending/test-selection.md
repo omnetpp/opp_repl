@@ -1517,7 +1517,15 @@ from a `pip install` of git, as in CI. The results:
     `get-push-files.sh` is used by the statistical and chart tests, each workflow of a kind only by
     its kind, and `build-omnetpp-tree.sh`, `cancel-old-group-runs.py`, `cross-build.sh` and the 18
     other workflow files by no kind. Without the rule for comments, `fingerprint-tests.yml` was
-    used by the statistical and chart tests too, through a comment in their map workflows.
+    used by the statistical and chart tests too, through a comment in their map workflows. Done:
+    83c9db9.
+  - [x] The probe: a kind with `"ci_probe": true` in its `test_selection` gets a probe instead of
+    all its tests for a CI file that its CI jobs use. Without a selected test at the target and
+    without a test that the map does not know, the probe is the test of the map with the shortest
+    time; a kind of all or nothing gets all its tests. A selected test that is not at the target
+    (for example a run of the map that did not end normally) does not count, because it does not
+    run. The INET group decides the results in its full run (TR-CI-FULL-RUN). The JSON output and
+    the text output give the reason of the probe.
 - [ ] opp_ci: a selection option for branch runs.
 - [ ] Later: TR-CI-EVERY-COMMIT, with the selection of each commit of a pull request (15.3).
 

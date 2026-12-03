@@ -16,7 +16,7 @@ import unittest.mock
 from opp_repl.test.test_map.changes import *
 from opp_repl.test.test_map.ndebug import *
 from opp_repl.test.test_map.select import *
-from opp_repl.test.test_map.select import _is_inside, _get_kind_reasons, _get_constant_name
+from opp_repl.test.test_map.select import _is_inside, _get_kind_reasons, _get_constant_name, _describe_note
 
 def git(folder, *args):
     return subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, check=True).stdout.strip()
@@ -487,6 +487,54 @@ class SelectionTestCase(unittest.TestCase):
         # a removed script that the action names: the kinds that use the action
         _, removed = self.select({"_scripts/ci/cleanup.sh": "w=1\n", "_scripts/ci/tool.sh": None})
         self.assertEqual(list(removed.kinds), ["fingerprint"])
+
+    def test_the_probe_is_the_test_with_the_shortest_time(self):
+        from opp_repl.test.test_map.select import KindSelection, _add_probe
+        one, two, three = (f"fingerprint:examples/omnetpp.ini:{config}:#0:1s:tplx" for config in ("One", "Two", "Three"))
+        self.test_map.runs["r1"]["elapsed"] = 3.0
+        self.test_map.runs["r2"]["elapsed"] = 1.0
+        reason = Reason("H6", "_scripts/ci/build.sh", "a file that the CI jobs of the fingerprint tests use, so a probe of them", "A..C")
+        def probe(kind="fingerprint", tests=None, selected=()):
+            kind_selection = KindSelection(kind, tests=tests)
+            kind_selection.selected = {key: [Reason("R2", None, None, None)] for key in selected}
+            _add_probe(kind_selection, self.test_map, reason)
+            self.assertIs(kind_selection.probe, reason)
+            return kind_selection
+        # no selected test: the test with the shortest time, and a test without a time comes last
+        kind_selection = probe()
+        self.assertEqual(list(kind_selection.selected), [two])
+        self.assertEqual(kind_selection.selected[two][0].detail, reason.detail + ": the test with the shortest time in the map")
+        self.assertEqual(list(probe(tests=[one, three]).selected), [one])
+        # a selected test at C, or a test that the map does not know, runs the jobs
+        self.assertEqual(list(probe(selected=[one]).selected), [one])
+        self.assertEqual(list(probe(tests=[one, "fingerprint:new"]).selected), [])
+        # a selected test that is not at C does not run
+        self.assertEqual(list(probe(tests=[one], selected=[three]).selected), [three, one])
+        # no test of the map: all tests
+        self.assertIs(probe(kind="smoke").everything, reason)
+
+    def test_a_kind_with_a_probe_of_its_ci_jobs(self):
+        project = FakeProject(self.root)
+        project.test_parameters = dict(project.test_parameters,
+                                       fingerprint={"store": "store.json", "test_selection": {"ci_files": [r"^\.github/workflows/fingerprint\.yml$"], "ci_probe": True}})
+        self.project = ProjectInfo(project)
+        write_files(self.root, {".github/workflows/fingerprint.yml": "run: _scripts/ci/build.sh\n", "_scripts/ci/build.sh": "x=1\n"})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "ci")
+        self.map_commit = git(self.root, "rev-parse", "HEAD")
+        _, side = self.select({"_scripts/ci/build.sh": "x=2\n"})
+        self.assertEqual((side.everything, side.kinds, list(side.probe_kinds)), ([], {}, ["fingerprint"]))
+        self.assertTrue(_describe_note(side.files[0][3]["H6"]).endswith(", a probe of the fingerprint tests"))
+        # the whole selection: the store holds only config One, and the run of config Three did not end normally
+        with open(os.path.join(self.map_folder, "header.json"), "w") as f:
+            json.dump(dict(MAP_FILES["header.json"], commit=self.map_commit), f)
+        with unittest.mock.patch("opp_repl.test.test_map.find.find_test_map", lambda simulation_project, base, map_folder: map_folder), \
+             unittest.mock.patch("opp_repl.test.test_map.select.get_environment_differences", lambda test_map, simulation_project: []):
+            selection = select_tests(project, map_folder=self.map_folder, kinds=["fingerprint", "unit"])
+        self.assertEqual(selection.get_selected_tests("fingerprint"), ["fingerprint:examples/omnetpp.ini:One:#0:1s:tplx"])
+        self.assertEqual(selection.to_dict()["kinds"]["fingerprint"]["probe"], f"H6 _scripts/ci/build.sh: {side.probe_kinds['fingerprint'].detail} (A..C)")
+        # the unit tests name no CI files: all of them
+        self.assertEqual(selection.get_kind("unit").everything.rule, "H6")
 
     def test_a_build_file_selects_all(self):
         _, selection = self.select({"src/makefrag": "X = 1\n"})

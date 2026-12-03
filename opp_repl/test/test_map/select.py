@@ -528,7 +528,11 @@ class ProjectInfo:
         self.kind_ci_files = {kind: [re.compile(pattern) for pattern in parameters["test_selection"]["ci_files"]]
                               for kind, parameters in self.test_parameters.items()
                               if isinstance(parameters, dict) and "ci_files" in (parameters.get("test_selection") or {})}
-        self.stores = {os.path.normpath(parameters["store"]): kind for kind, parameters in self.test_parameters.items() if isinstance(parameters, dict) and parameters.get("store")}
+        # the kinds whose tests a full run of the project decides, so that a changed CI file needs only a probe of
+        # their CI jobs (test_parameters[kind]["test_selection"]["ci_probe"])
+        self.ci_probe_kinds = {kind for kind, parameters in self.test_parameters.items()
+                               if isinstance(parameters, dict) and (parameters.get("test_selection") or {}).get("ci_probe")}
+        self.stores ={os.path.normpath(parameters["store"]): kind for kind, parameters in self.test_parameters.items() if isinstance(parameters, dict) and parameters.get("store")}
         # the folders of the own compiled code of the tests of a kind (rule H4): the support library
         # of the opp tests (lib_folder, else <test_folder>/lib), and the folder of a binary test
         self.test_code_folders = {}
@@ -607,6 +611,7 @@ class SideSelection:
         self.tests = [] # (kind, key, reason)
         self.kinds = {} # kind -> reason: all tests of the kind
         self.unnamed_kinds = [] # reasons: all tests of each kind that does not name the files of its CI jobs (H6)
+        self.probe_kinds = {} # kind -> reason: a probe of the CI jobs of the kind (H6)
         self.everything = [] # reasons: all tests
         self.files = [] # (path, status, input class, {rule: effect})
         self.header_bits = 0 # the runs of rule R4 for all changed headers
@@ -638,6 +643,11 @@ class SideSelection:
         self.unnamed_kinds.append(Reason(rule, path, detail, self.side))
         self._note(rule, kind="each kind that names no CI files")
 
+    def add_probe(self, kind, rule, path, detail=""):
+        self.probe_kinds.setdefault(kind, Reason(rule, path, detail, self.side))
+        if self._file_rules is not None:
+            self._file_rules.setdefault(rule, {"runs": 0, "tests": 0, "all": False, "kinds": set()}).setdefault("probes", set()).add(kind)
+
     def add_test(self, kind, key, rule, path, detail=""):
         self.tests.append((kind, key, Reason(rule, path, detail, self.side)))
         self._note(rule, tests=1)
@@ -661,6 +671,8 @@ def _describe_note(note):
         parts.append(f"{note['tests']} tests")
     if note.get("headers"):
         parts.append("the runs of the changed headers")
+    if note.get("probes"):
+        parts.append("a probe of the " + ", ".join(sorted(note["probes"])) + " tests")
     return ", ".join(parts) or "no tests"
 
 # the tokens after the parameter list of a function definition before its body
@@ -1446,10 +1458,13 @@ def _select_ci_file(selection, change, project, ci_file_kinds):
     if not project.kind_ci_files:
         selection.add_all("H6", change.path, "a file that the CI jobs run")
         return
-    # rule H6 by use: all tests of each kind whose CI jobs use the file, and of each kind that does not name the files
-    # of its CI jobs
+    # rule H6 by use: all tests of each kind whose CI jobs use the file, or a probe of them, and all tests of each kind
+    # that does not name the files of its CI jobs
     for kind in sorted(ci_file_kinds.get(change.path, ())):
-        selection.add_kind(kind, "H6", change.path, f"a file that the CI jobs of the {kind} tests use")
+        if kind in project.ci_probe_kinds:
+            selection.add_probe(kind, "H6", change.path, f"a file that the CI jobs of the {kind} tests use, so a probe of them")
+        else:
+            selection.add_kind(kind, "H6", change.path, f"a file that the CI jobs of the {kind} tests use")
     selection.add_unnamed_kinds("H6", change.path, "a CI file, and the kind names no CI files")
 
 def select_side(test_map, project, file_changes, side, target_side=None):
@@ -1562,6 +1577,7 @@ class KindSelection:
         self.tests = tests # the test keys at C, or None if they are not known
         self.everything = everything # the reason if all tests are selected
         self.selected = {} # test key -> reasons, for the tests of the map
+        self.probe = None # the reason of a probe of the CI jobs (rule H6), if the selection has one
 
 class TestSelection:
     """
@@ -1620,7 +1636,8 @@ class TestSelection:
             selected = self.get_selected_tests(kind)
             result["kinds"][kind] = {"all": str(kind_selection.everything) if kind_selection.everything else None,
                                      "tests": len(kind_selection.tests) if kind_selection.tests is not None else None,
-                                     "selected": {key: [str(reason) for reason in self.get_reasons(kind, key)] for key in (selected or [])}}
+                                     "selected": {key: [str(reason) for reason in self.get_reasons(kind, key)] for key in (selected or [])},
+                                     "probe": str(kind_selection.probe) if kind_selection.probe else None}
             if split_count and selected is not None:
                 splits = get_split_summary(split_count, self.test_map, kind, selected)
                 if splits:
@@ -1702,6 +1719,27 @@ def _add_sample(kind_selection, test_map, sample, seed):
     reason = Reason("V5", None, f"the random sample of {len(sampled)} tests with {len(sample_runs)} of the {len(candidate_runs)} runs that the selection does not give", None)
     for key in sampled:
         kind_selection.selected.setdefault(key, []).append(reason)
+
+def _add_probe(kind_selection, test_map, reason):
+    # rule H6 with a probe (test_parameters[kind]["test_selection"]["ci_probe"]): a full run of the project decides the
+    # tests of the kind, so a changed CI file that its CI jobs use needs only a run of these jobs with a test, in which
+    # each job does all its steps. A selected test of the other rules, or a test that the map does not know, gives that
+    # run; else the probe is the test of the map with the shortest time (at C, if the tests at C are known), and without
+    # such a test, all tests of the kind.
+    kind_selection.probe = reason
+    known = test_map.tests.get(kind_selection.kind, {})
+    tests_at_target = set(kind_selection.tests) if kind_selection.tests is not None else None
+    if tests_at_target is None:
+        if kind_selection.selected:
+            return
+    elif any(key in kind_selection.selected or key not in known for key in tests_at_target):
+        return
+    weights ={key: weight for key, (_, weight) in get_test_run_weights(test_map, kind_selection.kind).items() if tests_at_target is None or key in tests_at_target}
+    if not weights:
+        kind_selection.everything = reason
+        return
+    key = min(weights, key=lambda key: (weights[key] is None, weights[key] or 0.0, key))
+    kind_selection.selected[key] = [Reason(reason.rule, reason.path, reason.detail + ": the test with the shortest time in the map", reason.side)]
 
 def _get_kind_reasons(kind, project, sides, kind_environment):
     """The reasons that select all tests of *kind*: the rules of the kind, its environment, and rule H6 for a
@@ -1828,6 +1866,13 @@ def select_tests(simulation_project=None, changes=WORKTREE, map_folder=None, kin
                     if pattern.search(key):
                         kind_selection.selected.setdefault(key, []).append(Reason("4.3", None, "the project selects this test always", None))
                         break
+        probe = [side.probe_kinds[kind] for side in sides if kind in side.probe_kinds]
+        if probe and not kind_selection.everything:
+            if kind in KIND_LEVEL_KINDS:
+                # a kind of all or nothing: its probe is all tests
+                kind_selection.everything = probe[0]
+            else:
+                _add_probe(kind_selection, test_map, probe[0])
         if sample and not kind_selection.everything and kind not in KIND_LEVEL_KINDS:
             _add_sample(kind_selection, test_map, sample, changes.base if changes.target == WORKTREE else changes.target)
         result[kind] = kind_selection
@@ -1859,6 +1904,8 @@ def print_test_selection(test_selection, explain=False, list_tests=True, output_
             print(f"{kind}: all tests are selected: {kind_selection.everything}", file=output_stream)
         else:
             print(f"{kind}: selected {len(selected) if selected is not None else len(kind_selection.selected)} of {total if total is not None else '?'} tests", file=output_stream)
+            if kind_selection.probe:
+                print(f"  the probe of the CI jobs: {kind_selection.probe}", file=output_stream)
             if list_tests:
                 for key in (selected if selected is not None else sorted(kind_selection.selected)):
                     print(f"  {key}", file=output_stream)

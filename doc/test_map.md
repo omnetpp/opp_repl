@@ -401,8 +401,19 @@ selection, but not a wrong one.
 | `.opp` file | for other changed test parameters of a kind, all tests of that kind; for other changed fields, all tests |
 | build file: `Makefile` and `makefrag` in the root or in a C++ folder, `.oppbuildspec`, `.oppfeatures`, `.oppfeaturestate`, `.nedfolders`, `.nedexclusions` | all tests |
 | CI file: a file in `.github/workflows/` or a path of `ci_files` of the project, when no kind names the files that start its CI jobs | all tests |
-| CI file, when a kind names the files that start its CI jobs in `test_parameters[kind]["test_selection"]["ci_files"]` | all tests of each kind that uses the file, and of each kind that names no files. A kind uses the files that it names, the CI files that their text names, and again the CI files that the text of such a file names: by the path from the root, an action also by its folder, and a file of the same folder also by its name. A line that starts with `#` names no file. A CI file that no kind uses selects no test |
+| CI file, when a kind names the files that start its CI jobs in `test_parameters[kind]["test_selection"]["ci_files"]` | all tests of each kind that uses the file, or a probe of the kind (see below), and all tests of each kind that names no files. A kind uses the files that it names, the CI files that their text names, and again the CI files that the text of such a file names: by the path from the root, an action also by its folder, and a file of the same folder also by its name. A line that starts with `#` names no file. A CI file that no kind uses selects no test |
 | other file | the tests that read, examined or looked up the file; for a new or removed file, also the tests that listed its folder |
+
+A kind with `"ci_probe": true` in `test_parameters[kind]["test_selection"]`
+gets a probe instead of all its tests for a CI file that its CI jobs use: the
+jobs run with at least one test, so each job does all its steps. If the other
+rules select no test of the kind at the target, and the target has no test
+that the map does not know, the probe selects the test of the map with the
+shortest time; without a test in the map, all tests. A kind of all or nothing
+(feature, validation) gets all its tests. Use the probe only for a kind whose
+tests a full run decides before a change lands, for example the merge queue of
+INET: a CI change that changes a result shows only in that run. The JSON
+output gives the reason of the probe in `probe`.
 
 The feature and validation tests have no records. A change of a C++, msg, NED,
 ini or build file, or of a file that a run of the map used, selects all of them,
