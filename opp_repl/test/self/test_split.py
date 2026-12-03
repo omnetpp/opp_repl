@@ -7,7 +7,7 @@ tests from the map, the round-robin fallback, and the ``splits`` field of the se
 import types
 import unittest
 
-from opp_repl.common.task import MultipleTasks, Task, get_split_plan, get_split_used
+from opp_repl.common.task import MultipleTasks, Task, get_group_split, get_split_plan, get_split_used
 from opp_repl.test.test_map.select import TestSelection, KindSelection, get_split_summary, get_split_weights, set_split_weights
 
 class NamedTask(Task):
@@ -130,6 +130,46 @@ class SplitRunTestCase(unittest.TestCase):
         multiple.tasks[1].split_weight = None
         self.assertEqual(split(multiple, 2, 0), ["a", "c"])
 
+class GroupSplitTestCase(unittest.TestCase):
+    """The chart tests of a folder read the same simulations, so they go into one split (get_group_split)."""
+    def make_tasks(self, weights=True):
+        # three folders: a has 3 charts of 60 s of shared simulations, b 2 charts of 30 s, c 1 chart of 20 s
+        folders = {"a": (3, 60.0), "b": (2, 30.0), "c": (1, 20.0)}
+        tasks = []
+        for folder, (count, weight) in folders.items():
+            for index in range(count):
+                task = NamedTask(f"{folder}/{index}", weight if weights else None)
+                task.folder = folder
+                tasks.append(task)
+        return tasks
+
+    def split(self, tasks, count, index, used=None, total=110.0):
+        return [task.name for task in get_group_split(tasks, lambda task: task.folder, count, index, split_used=used, total_weight=total)]
+
+    def test_a_group_stays_in_one_split_and_each_task_runs_once(self):
+        tasks = self.make_tasks()
+        for count in (1, 2, 3, 6):
+            splits = [self.split(tasks, count, index) for index in range(count)]
+            self.assertEqual(sorted(name for names in splits for name in names), sorted(task.name for task in tasks))
+            for folder in "abc":
+                self.assertEqual(sum(1 for names in splits if any(name.startswith(folder + "/") for name in names)), 1, (count, folder))
+
+    def test_the_groups_go_into_the_splits_by_the_time_of_their_shared_work(self):
+        # a group weighs 60, 30 and 20 s, not 180, 60 and 20 s: with 2 splits, a alone and b with c
+        tasks = self.make_tasks()
+        self.assertEqual(self.split(tasks, 2, 0), ["a/0", "a/1", "a/2"])
+        self.assertEqual(self.split(tasks, 2, 1), ["b/0", "b/1", "c/0"])
+
+    def test_the_used_splits_of_a_selection(self):
+        tasks = self.make_tasks()
+        self.assertEqual(self.split(tasks, 3, 0, used=1), [task.name for task in tasks])
+        self.assertEqual(self.split(tasks, 3, 1, used=1), [])
+
+    def test_without_weights_the_groups_go_round_robin_by_name(self):
+        tasks = self.make_tasks(weights=False)
+        self.assertEqual(self.split(tasks, 2, 0, total=None), ["a/0", "a/1", "a/2", "c/0"])
+        self.assertEqual(self.split(tasks, 2, 1, total=None), ["b/0", "b/1"])
+
 class WeightsTestCase(unittest.TestCase):
     def test_missing_time_gets_the_median(self):
         test_map = fake_map({"t1": 1.0, "t2": 9.0, "t3": 5.0, "t4": None})
@@ -148,6 +188,15 @@ class WeightsTestCase(unittest.TestCase):
             select.get_test_key = original
         self.assertEqual([t.split_weight for t in tasks], [1.0, 5.0])
         self.assertEqual(multiple.split_total_weight, 1.0 + 9.0 + 5.0 + 5.0)
+
+    def test_chart_tests_that_share_their_simulations_count_them_once(self):
+        # two chart tests of a folder read the runs r0 and r1 (10 s and 20 s), a third chart test of another folder r2 (5 s)
+        test_map = types.SimpleNamespace(runs={"r0": {"elapsed": 10.0}, "r1": {"elapsed": 20.0}, "r2": {"elapsed": 5.0}},
+                                         tests={"chart": {"a:1": ["r0", "r1"], "a:2": ["r0", "r1"], "b:1": ["r2"]}})
+        from opp_repl.test.test_map.select import get_selection_split_weights
+        self.assertEqual(get_selection_split_weights(test_map, "chart", ["a:1", "a:2"]), (30.0, 35.0))
+        summary = get_split_summary(2, test_map, "chart", ["a:1", "a:2", "b:1"])
+        self.assertEqual(summary, {"count": 2, "used": 2, "weights": [30.0, 5.0]})
 
     def test_no_time_at_all_sets_nothing(self):
         test_map = fake_map({"t1": None})

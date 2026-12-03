@@ -59,6 +59,9 @@ MAX_REASONS = 5
 # run used, selects all of them. The validation tests run with the runner of the project, so the
 # same v1 rule applies to them, and rule H2 for the Python code of the project.
 KIND_LEVEL_KINDS = {"feature", "validation"}
+# The kinds whose tests share runs: the ingredients of a fingerprint run, and the chart tests of a folder, which read the
+# same simulations. The weight of a split counts such runs once, and the chart tests of a folder go into one split.
+SHARED_RUN_KINDS = {"fingerprint", "chart"}
 FEATURE_INPUT_CLASSES = {"build", "cpp", "msg", "ned", "ini"}
 
 class Reason(collections.namedtuple("Reason", ["rule", "path", "detail", "side"])):
@@ -2029,8 +2032,8 @@ def get_split_weights(test_map, kind):
 def get_selection_split_weights(test_map, kind, selected_keys):
     """
     Returns ``(selected_weight, total_weight)`` in seconds of the selected tests and of all tests of *kind* in
-    the map, with the median for a test without a time, or None if no time is known. Tests of a fingerprint
-    kind that share their runs count once.
+    the map, with the median for a test without a time, or None if no time is known. Tests of a kind of
+    SHARED_RUN_KINDS that share their runs count once.
     """
     weights, median = get_split_weights(test_map, kind)
     if median is None:
@@ -2041,7 +2044,7 @@ def get_selection_split_weights(test_map, kind, selected_keys):
         total = 0.0
         for key in keys:
             run_set = run_sets.get(key)
-            if kind == "fingerprint" and run_set is not None:
+            if kind in SHARED_RUN_KINDS and run_set is not None:
                 if run_set in seen:
                     continue
                 seen.add(run_set)
@@ -2066,7 +2069,7 @@ def get_split_summary(split_count, test_map, kind, selected_keys):
     items = []
     seen = set()
     for key in selected_keys:
-        if kind == "fingerprint" and key in run_sets:
+        if kind in SHARED_RUN_KINDS and key in run_sets:
             if run_sets[key] in seen:
                 continue
             seen.add(run_sets[key])

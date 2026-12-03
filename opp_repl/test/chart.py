@@ -25,6 +25,7 @@ from opp_repl.common import *
 from opp_repl.test.baseline import check_test_baseline
 from opp_repl.test.statistical import *
 from opp_repl.test.task import *
+from opp_repl.common.task import get_group_split
 
 _logger = logging.getLogger(__name__)
 
@@ -204,6 +205,24 @@ class MultipleChartTestTasks(MultipleTestTasks):
 
     def count_progress_steps(self):
         return super().count_progress_steps() + self.multiple_simulation_tasks.count_progress_steps()
+
+    def run(self, split_count=None, split_index=None, split_used=None, **kwargs):
+        # The split of MultipleTasks.run takes single chart tests and leaves the simulations, so each split would run all
+        # simulations. The chart tests of a folder read the same simulations: a split here takes the chart tests of whole
+        # folders (get_group_split) and runs only the simulations that they read.
+        if split_count is None:
+            return super().run(**kwargs)
+        if split_index is None or not 0 <= split_index < split_count:
+            raise ValueError(f"split_index must be between 0 and {split_count - 1}, but it is {split_index}")
+        all_tasks, all_simulation_tasks = self.tasks, self.multiple_simulation_tasks.tasks
+        self.tasks = get_group_split(all_tasks, lambda chart_test_task: chart_test_task.get_simulation_folder(), split_count, split_index,
+                                     split_used, getattr(self, "split_total_weight", None))
+        self.multiple_simulation_tasks.tasks = [simulation_task for simulation_task in all_simulation_tasks
+                                                if any(is_chart_simulation(chart_test_task, simulation_task) for chart_test_task in self.tasks)]
+        try:
+            return super().run(**kwargs)
+        finally:
+            self.tasks, self.multiple_simulation_tasks.tasks = all_tasks, all_simulation_tasks
 
     def run_protected(self, **kwargs):
         multiple_simulation_task_results = self.multiple_simulation_tasks.run(**kwargs)

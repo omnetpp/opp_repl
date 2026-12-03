@@ -1537,6 +1537,16 @@ from a `pip install` of git, as in CI. The results:
     a single fingerprint test checks a failed run against the store (2a0ae28), and the probe takes a
     test whose runs all ended with the exit code 0 first, so that it also checks a fingerprint or a
     result. With the map of f0aa4f2fec, the probe is now the full-duplex run at 500 kbps (PASS).
+- [x] The split of the chart tests (2026-12-03, from step 17 of the INET plan). Facts: a split took
+  single chart tests, but each split ran all simulations of all chart tests first; in the group of
+  INET #1572, each of the 3 chart splits ran all 4752 simulations in about 30 min and then its 79
+  charts in 30 s. The chart tests of a folder read the same simulations: the INET chart map has 236
+  chart tests in 45 folders with 45 different run sets, and the largest folder (`fragmentation`) has
+  110 of the 286 min of run time. The change: a split takes the chart tests of whole folders
+  (`get_group_split` in the task module) and runs only their simulations, and the weights of a split
+  count the shared runs of the chart tests once, as for the fingerprint tests. With the map, 3 splits
+  get [110, 88, 88] min of run time and 6 splits [110, 47, 35, 31, 31, 31]: more than 3 splits do not
+  shorten the longest job.
 - [ ] opp_ci: a selection option for branch runs.
 - [ ] Later: TR-CI-EVERY-COMMIT, with the selection of each commit of a pull request (15.3).
 

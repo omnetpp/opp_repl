@@ -708,6 +708,27 @@ class ErroneousTask(Task):
     def run_protected(self, **kwargs):
         1/0
 
+def get_group_split(tasks, get_group, split_count, split_index, split_used=None, total_weight=None):
+    """
+    Returns the tasks of the split *split_index* of *split_count* when the tasks of a group must go into the same split,
+    for example the chart tests of a folder, which read the same simulations; *get_group* gives the group of a task, a
+    string. When each task has a ``split_weight`` (seconds) and *total_weight* is known, the groups go into the splits by
+    time (:py:func:`get_split_plan`, with *split_used* as the number of used splits); the tasks of a group have the time of
+    their shared work, so a group weighs as its heaviest task. Else every *split_count*-th group in the order of the group
+    names goes into a split.
+    """
+    groups = {}
+    for task in tasks:
+        groups.setdefault(get_group(task), []).append(task)
+    names = sorted(groups)
+    if total_weight and total_weight > 0 and all(getattr(task, "split_weight", None) is not None for task in tasks):
+        items = [(name, max(task.split_weight for task in groups[name])) for name in names]
+        _, bins = get_split_plan(split_count, items, total_weight, used=split_used)
+        chosen = {items[position][0] for position in bins[split_index]} if split_index < len(bins) else set()
+    else:
+        chosen = set(names[split_index::split_count])
+    return [task for task in tasks if get_group(task) in chosen]
+
 def get_split_task_id(task):
     """
     Returns a string that identifies a task in the split of a task list, the same on each machine: the name of
