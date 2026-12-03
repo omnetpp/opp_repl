@@ -43,9 +43,10 @@ HARMLESS_PROJECT_FIELDS = {"github_owner", "github_repository", "github_workflow
 NON_TEST_KINDS = {"coverage"}
 # files of a harness commit that do not change the outcome of a test (rules H1 and H5)
 HARMLESS_HARNESS_FILES = re.compile(r"(^|/)(doc|plan|\.github)/|\.md$|^opp_repl/test/test_map/|^opp_repl/test/self/|^ui/")
-# rule H6: the workflow files of a GitHub project. A change of such a file selects all tests of each
-# kind that does not name the files of its CI jobs (test_parameters[kind]["test_selection"]["ci_files"]);
-# the project-level ci_files name the files that the CI jobs of each kind run.
+# rule H6: the workflow files of a GitHub project. With the project-level ci_files, they are the CI files. A
+# kind names the files that start its CI jobs (test_parameters[kind]["test_selection"]["ci_files"]), and a
+# change of a CI file selects all tests of each kind that uses it (get_ci_file_kinds) and of each kind that
+# names no files; without such a kind, all tests.
 DEFAULT_CI_FILES = [r"^\.github/workflows/"]
 # the number of reasons that a test keeps for the explanation
 MAX_REASONS = 5
@@ -519,8 +520,9 @@ class ProjectInfo:
         self.ned_folders = [os.path.normpath(folder) for folder in simulation_project.ned_folders]
         self.test_parameters = simulation_project.test_parameters or {}
         self.python_folders = [os.path.normpath(folder) for folder in simulation_project.python_folders]
-        # rule H6: the files of the CI jobs of each kind, the workflow files, and the files of the CI jobs
-        # of the kinds that name them
+        # rule H6: the CI files of the project, the workflow files, and the files that each kind names as
+        # the start of its CI jobs; a kind that names them uses these files and the CI files that their
+        # text names (get_ci_file_kinds)
         self.ci_files = [re.compile(pattern) for pattern in getattr(simulation_project, "ci_files", None) or []]
         self.workflow_files = [re.compile(pattern) for pattern in DEFAULT_CI_FILES]
         self.kind_ci_files = {kind: [re.compile(pattern) for pattern in parameters["test_selection"]["ci_files"]]
@@ -549,6 +551,11 @@ class ProjectInfo:
 
     def is_below(self, path, folders):
         return any(folder in (".", "") or path == folder or path.startswith(folder + "/") for folder in folders)
+
+    def is_ci_file(self, path):
+        """Returns True for a file of the CI jobs (rule H6): a workflow file, a file of the project field ``ci_files``, or a file that a kind names."""
+        patterns = self.workflow_files + self.ci_files + [pattern for patterns in self.kind_ci_files.values() for pattern in patterns]
+        return any(pattern.search(path) for pattern in patterns)
 
     def classify(self, path):
         """Returns the input class of a file (section 5 of the plan)."""
@@ -1396,27 +1403,73 @@ def select_baseline_trailers(selection, project, start, end):
             folder = project.simulation_project.get_full_path(baseline.get("folder") or ".")
             _select_changed_baseline_files(selection, kind, rule, path, folder, baseline.get("folder"), old.commit, new.commit)
 
-def select_side(test_map, project, file_changes, side):
-    """Applies the rules of section 5 of the plan to the changes of one diff, and returns a :py:class:`SideSelection`."""
+def _name_pattern(name):
+    # a name in the text of a CI file: the path or the name of a file, which no other character of a path continues
+    return re.compile(r"(?<![\w.-])" + re.escape(name) + r"(?![\w.-])")
+
+def get_ci_file_kinds(project, side, paths=()):
+    """
+    Returns ``{path: set of kinds}`` for the CI files at *side* and the CI files of *paths*, for example the
+    changed ones (rule H6 by use). A kind uses the files that it names in
+    ``test_parameters[kind]["test_selection"]["ci_files"]``, the CI files that their text names, and again the
+    CI files that the text of each such file names. A text names a file by its path from the root, an action
+    (``action.yml`` or ``action.yaml``) also by its folder, and a file of the same folder also by its name. A line
+    that starts with ``#`` is a comment of YAML, of the shell or of Python, and names no file. A CI file that no
+    kind uses is not in the result.
+    """
+    files = sorted({path for path in side.list_files(".") if project.is_ci_file(path)} | {path for path in paths if project.is_ci_file(path)})
+    path_patterns = {path: [_name_pattern(name) for name in [path] + ([os.path.dirname(path)] if os.path.basename(path) in ("action.yml", "action.yaml") else [])]
+                     for path in files}
+    name_patterns = {path: _name_pattern(os.path.basename(path)) for path in files}
+    named = {}
+    def get_named(path):
+        if path not in named:
+            text = "\n".join(line for line in (side.read(path) or "").splitlines() if not line.lstrip().startswith("#"))
+            folder = os.path.dirname(path)
+            named[path] = {other for other in files if other != path and (any(pattern.search(text) for pattern in path_patterns[other])
+                                                                         or (os.path.dirname(other) == folder and name_patterns[other].search(text)))}
+        return named[path]
+    result = collections.defaultdict(set)
+    for kind, patterns in project.kind_ci_files.items():
+        used = {path for path in files if any(pattern.search(path) for pattern in patterns)}
+        queue = sorted(used)
+        while queue:
+            for other in sorted(get_named(queue.pop()) - used):
+                used.add(other)
+                queue.append(other)
+        for path in used:
+            result[path].add(kind)
+    return dict(result)
+
+def _select_ci_file(selection, change, project, ci_file_kinds):
+    # rule H6: the CI jobs build and run the tests with this file
+    if not project.kind_ci_files:
+        selection.add_all("H6", change.path, "a file that the CI jobs run")
+        return
+    # rule H6 by use: all tests of each kind whose CI jobs use the file, and of each kind that does not name the files
+    # of its CI jobs
+    for kind in sorted(ci_file_kinds.get(change.path, ())):
+        selection.add_kind(kind, "H6", change.path, f"a file that the CI jobs of the {kind} tests use")
+    selection.add_unnamed_kinds("H6", change.path, "a CI file, and the kind names no CI files")
+
+def select_side(test_map, project, file_changes, side, target_side=None):
+    """
+    Applies the rules of section 5 of the plan to the changes of one diff, and returns a :py:class:`SideSelection`.
+    The CI files of *target_side* (default: the working tree) give the kinds that use a changed CI file (rule H6).
+    """
     selection = SideSelection(test_map, side)
     changed_headers = {}
     ned_changes = []
+    ci_paths = [change.path for change in file_changes if project.is_ci_file(change.path)]
+    ci_file_kinds = get_ci_file_kinds(project, target_side or Side(project.root_folder, WORKTREE), ci_paths) if ci_paths and project.kind_ci_files else {}
     for change in file_changes:
         input_class = project.classify(change.path)
         if input_class == "ned":
             ned_changes.append(change)
             continue
         selection.begin_file(change, input_class)
-        # rule H6: the CI jobs build and run the tests with this file
-        workflow_file = any(pattern.search(change.path) for pattern in project.workflow_files)
-        if any(pattern.search(change.path) for pattern in project.ci_files) or (workflow_file and not project.kind_ci_files):
-            selection.add_all("H6", change.path, "a file that the CI jobs run")
-        else:
-            for kind, patterns in sorted(project.kind_ci_files.items()):
-                if any(pattern.search(change.path) for pattern in patterns):
-                    selection.add_kind(kind, "H6", change.path, f"a file that the CI jobs of the {kind} tests run")
-            if workflow_file:
-                selection.add_unnamed_kinds("H6", change.path, "a workflow file, and the kind names no CI files")
+        if project.is_ci_file(change.path):
+            _select_ci_file(selection, change, project, ci_file_kinds)
         _select_release_only_includes(selection, change)
         _select_test_code(selection, change, project, input_class)
         if input_class == "build":
@@ -1652,7 +1705,7 @@ def _add_sample(kind_selection, test_map, sample, seed):
 
 def _get_kind_reasons(kind, project, sides, kind_environment):
     """The reasons that select all tests of *kind*: the rules of the kind, its environment, and rule H6 for a
-    workflow file when the kind does not name the files of its CI jobs."""
+    CI file when the kind does not name the files of its CI jobs."""
     reasons = [side.kinds[kind] for side in sides if kind in side.kinds] + ([kind_environment[kind]] if kind in kind_environment else [])
     if kind not in project.kind_ci_files:
         reasons += [reason for side in sides for reason in side.unnamed_kinds]
@@ -1713,11 +1766,13 @@ def select_tests(simulation_project=None, changes=WORKTREE, map_folder=None, kin
         _logger.warning(f"The map commit {map_commit[:10]} is not an ancestor of the base {changes.base[:10]}, so the selection can be wide")
     _warn_about_an_old_map(test_map)
     sides = []
+    # the CI jobs of the target run the tests, so its CI files give the kinds that use a CI file (rule H6)
+    target_side = Side(root_folder, changes.target)
     if changes.base != map_commit:
-        sides.append(select_side(test_map, project, get_file_changes(root_folder, map_commit, changes.base), "A..B"))
+        sides.append(select_side(test_map, project, get_file_changes(root_folder, map_commit, changes.base), "A..B", target_side))
         select_baseline_trailers(sides[-1], project, map_commit, changes.base)
     if changes.target != changes.base:
-        sides.append(select_side(test_map, project, get_file_changes(root_folder, map_commit, changes.target), "A..C"))
+        sides.append(select_side(test_map, project, get_file_changes(root_folder, map_commit, changes.target), "A..C", target_side))
         # the working tree has no commit message, so its trailers are those of HEAD
         select_baseline_trailers(sides[-1], project, map_commit, "HEAD" if changes.target == WORKTREE else changes.target)
     # the chart tests draw their images with the Python packages of this process
@@ -1734,7 +1789,6 @@ def select_tests(simulation_project=None, changes=WORKTREE, map_folder=None, kin
         for reason in environment:
             _logger.warning(f"Ignored: {reason.detail}")
     kinds = kinds or sorted(set(test_map.tests) | KIND_LEVEL_KINDS)
-    target_side = Side(root_folder, changes.target)
     # the changed files of both sides: a test that is new on the base is also unknown to the map
     changed_paths = [path for side in sides for path, _, _, _ in side.files]
     abnormal = test_map.get_abnormal_runs()

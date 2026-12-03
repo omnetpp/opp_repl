@@ -443,9 +443,50 @@ class SelectionTestCase(unittest.TestCase):
         self.assertEqual(rules(_get_kind_reasons("fingerprint", self.project, [own], {})), ["H6"])
         self.assertEqual(rules(_get_kind_reasons("unit", self.project, [own], {})), ["H6"])
         os.remove(os.path.join(self.root, ".github/workflows/fingerprint.yml"))
-        # a file of the CI jobs of each kind
+        # a CI file of the project that no workflow of the fingerprint tests names: all tests of the kinds that name
+        # no files, none of the fingerprint tests
         _, script = self.select({"_scripts/ci/build.sh": "x\n"})
-        self.assertEqual(rules(script.everything), ["H6"])
+        self.assertEqual((script.everything, script.kinds, rules(script.unnamed_kinds)), ([], {}, ["H6"]))
+        self.assertEqual(rules(_get_kind_reasons("fingerprint", self.project, [script], {})), [])
+        self.assertEqual(rules(_get_kind_reasons("unit", self.project, [script], {})), ["H6"])
+
+    def test_a_ci_file_selects_the_kinds_whose_ci_jobs_use_it(self):
+        project = FakeProject(self.root)
+        project.ci_files = [r"^_scripts/ci/", r"^\.github/actions/"]
+        project.test_parameters = dict(project.test_parameters,
+                                       fingerprint={"store": "store.json", "test_selection": {"ci_files": [r"^\.github/workflows/fingerprint\.yml$"]}},
+                                       unit={"defaults": {"test_folder": "tests/unit"}, "test_selection": {"ci_files": [r"^\.github/workflows/unit\.yml$"]}})
+        self.project = ProjectInfo(project)
+        write_files(self.root, {
+            # a workflow names a script and an action with the path of the checkout of the job
+            ".github/workflows/fingerprint.yml": "run: $GITHUB_WORKSPACE/project/_scripts/ci/build.sh\nuses: ./project/.github/actions/setup\n",
+            # a comment names no file
+            ".github/workflows/unit.yml": "# as in fingerprint.yml\nrun: $GITHUB_WORKSPACE/project/_scripts/ci/build-tree.sh\n",
+            # a script names a script of its folder by its name
+            "_scripts/ci/build.sh": "source \"$(dirname \"$0\")/common.sh\"\n",
+            "_scripts/ci/common.sh": "x=1\n",
+            "_scripts/ci/build-tree.sh": "y=1\n",
+            ".github/actions/setup/action.yml": "run: $GITHUB_WORKSPACE/project/_scripts/ci/tool.sh\n",
+            "_scripts/ci/tool.sh": "z=1\n",
+            # a workflow that runs no test, and its script
+            ".github/workflows/other.yml": "run: _scripts/ci/cleanup.sh\n",
+            "_scripts/ci/cleanup.sh": "w=1\n"})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "ci")
+        self.map_commit = git(self.root, "rev-parse", "HEAD")
+        fingerprint = {".github/workflows/fingerprint.yml", "_scripts/ci/build.sh", "_scripts/ci/common.sh", ".github/actions/setup/action.yml", "_scripts/ci/tool.sh"}
+        self.assertEqual(get_ci_file_kinds(self.project, Side(self.root, WORKTREE)),
+                         {**{path: {"fingerprint"} for path in fingerprint}, ".github/workflows/unit.yml": {"unit"}, "_scripts/ci/build-tree.sh": {"unit"}})
+        # a script that the fingerprint jobs use through another script: all fingerprint tests, no unit test
+        _, common = self.select({"_scripts/ci/common.sh": "x=2\n"})
+        self.assertEqual((common.everything, list(common.kinds)), ([], ["fingerprint"]))
+        self.assertEqual(common.kinds["fingerprint"].detail, "a file that the CI jobs of the fingerprint tests use")
+        # a script that only a workflow without tests runs: no test
+        _, cleanup = self.select({"_scripts/ci/common.sh": "x=1\n", "_scripts/ci/cleanup.sh": "w=2\n"})
+        self.assertEqual((cleanup.everything, cleanup.kinds), ([], {}))
+        # a removed script that the action names: the kinds that use the action
+        _, removed = self.select({"_scripts/ci/cleanup.sh": "w=1\n", "_scripts/ci/tool.sh": None})
+        self.assertEqual(list(removed.kinds), ["fingerprint"])
 
     def test_a_build_file_selects_all(self):
         _, selection = self.select({"src/makefrag": "X = 1\n"})

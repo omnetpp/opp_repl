@@ -296,7 +296,7 @@ reads all NED files, so F1 would select all tests for each NED change.
 | H3 | A `.anf` file | the chart tests of this file |
 | H4 | `tests/protocol/lib` and other test libraries | the C++ rules, because the coverage build compiles them |
 | H5 | omnetpp commit differs from the map | all tests (v1). Later: compile omnetpp in coverage mode and apply 5.1 to its sources |
-| H6 | A CI file of the project, for INET `.github/workflows/` and `_scripts/github/`; the project gives the path patterns | all tests. Phase 2 gives these files the class "data" and no map record names them, so without H6 they select no test (15.1) |
+| H6 | A CI file of the project, for INET `.github/workflows/`, `_scripts/github/` and `.github/actions/`; the project gives the path patterns, and each kind the files that start its CI jobs | all tests of each kind whose CI jobs use the file (the names in the texts of the CI files), and of each kind that names no files; without such names, all tests. Phase 2 gives these files the class "data" and no map record names them, so without H6 they select no test (15.1) |
 
 ## 6. The suites
 
@@ -1500,6 +1500,24 @@ from a `pip install` of git, as in CI. The results:
   runs of 4.3) and 8 instead of 10 module tests; a change of `TcpConnection::processTimer` 331
   instead of 473 protocol tests (161 packetdrill tests by R2); a changed parameter of `Aodv.ned`
   selects all 306 packetdrill tests and the 2 module tests by N6, as before by 4.3.
+- [ ] Rule H6 by use, and the probe (step 16 of the INET plan `ci-turnaround.md`; the user chose
+  it on 2026-12-03). Facts: 26 of the 48 INET pull requests that landed from 2026-11-26 to
+  2026-12-03 changed only CI, plan and documentation files. A change of a file in
+  `_scripts/github/` selected all tests of each kind, also for a script that no test job runs
+  (`cancel-old-group-runs.py` in #1549), and a change in `.github/actions/` selected no test,
+  although all test jobs run the two actions. The checks of #1569 ran all tests in 36 min, and its
+  group ran them again.
+  - [x] By use: a kind uses the files that it names, the CI files that their text names, and again
+    the CI files that the text of such a file names (by the path from the root, an action also by
+    its folder, a file of the same folder also by its name; a comment line names nothing). A
+    changed CI file selects all tests of each kind that uses it and of each kind that names no
+    files, and a CI file that no kind uses selects no test. Without a kind that names files, each
+    CI file selects all tests, as before. On INET a296804807 with `.github/actions/` in
+    `ci_files`: the 8 kinds that name files use the two actions and 7 scripts,
+    `get-push-files.sh` is used by the statistical and chart tests, each workflow of a kind only by
+    its kind, and `build-omnetpp-tree.sh`, `cancel-old-group-runs.py`, `cross-build.sh` and the 18
+    other workflow files by no kind. Without the rule for comments, `fingerprint-tests.yml` was
+    used by the statistical and chart tests too, through a comment in their map workflows.
 - [ ] opp_ci: a selection option for branch runs.
 - [ ] Later: TR-CI-EVERY-COMMIT, with the selection of each commit of a pull request (15.3).
 
