@@ -234,6 +234,32 @@ opp_show_test_map -p inet --test 'examples/ethernet/lans/omnetpp.ini:MixedLAN:'
 
 `--map FOLDER` reads another map. `show_test_map()` does the same in Python.
 
+## Slow runs
+
+A map gives the time of each run (`elapsed`, in coverage mode). Two commands help to make slow runs
+shorter, for example with a smaller simulation time limit or with fewer run numbers:
+
+```bash
+# the outlier runs of the maps: at least 30 s and at least 10 times the median run of their kind
+opp_list_test_outliers maps/fingerprint maps/chart maps/statistical maps/protocol --top 40 -o outliers.md
+# the functions that new runs no longer run, against the map of the old runs
+opp_compare_test_map_runs --map maps/fingerprint --records records
+```
+
+`opp_list_test_outliers` groups the runs by their config (`<ini file> [<config>]`) or by their opp
+test file, over all kinds and maps. For each entry with an outlier run, it gives the time of all
+its runs, its slowest run with the events in a second, and the functions that only its runs ran
+over all maps. A shorter run of an entry with no such function loses no function that no other
+test runs. `--min-seconds` and `--factor` change the thresholds, and `--format csv` or `json` gives
+the data.
+
+`opp_compare_test_map_runs` takes the records of the new runs (a run in coverage mode with
+`--test-map-records`) and compares them with the runs of the same entries in the map. It lists the
+functions that the old runs ran and the new runs do not, and it exits with 1 if no other run of the
+map runs one of them. The build tables of the map convert the mangled names of the records, so the
+C++ code of the new runs must be the code of the map commit; the command counts the names that the
+map does not have. `get_test_map_outliers()` and `compare_test_map_runs()` do the same in Python.
+
 ## Select tests
 
 `opp_select_tests` prints, for each kind of test, the tests whose outcome a

@@ -187,6 +187,35 @@ def show_test_map_main():
         map_folder = get_default_test_map_folder(determine_default_simulation_project(name=args.simulation_project), "map")
     show_test_map(map_folder, path=args.path, line=args.line, list_tests=args.list_tests, test_filter=args.test_filter)
 
+def list_test_outliers_main():
+    parser = argparse.ArgumentParser(description="Lists the slow outlier runs of one or more test maps: the runs of at least --min-seconds that take at least --factor times the median run of their kind, grouped by their config or opp test file over all kinds, with the functions that only the runs of an entry ran over all maps. The times are the elapsed times of the maps (coverage mode).")
+    parser.add_argument("map_folders", nargs="+", metavar="MAP", help="the folder of a test map, for example the full map of each kind")
+    parser.add_argument("--min-seconds", type=float, default=30, help="the least time of an outlier run in seconds (default: 30)")
+    parser.add_argument("--factor", type=float, default=10, help="the least ratio of an outlier run to the median run of its kind (default: 10)")
+    parser.add_argument("--top", type=int, default=None, help="list only this number of entries, the entries with the most time first")
+    parser.add_argument("--format", dest="output_format", choices=["markdown", "csv", "json"], default="markdown", help="the output format (default: markdown)")
+    parser.add_argument("-o", "--output", default=None, metavar="FILE", help="write the list into this file (default: the standard output)")
+    args = parser.parse_args(sys.argv[1:])
+    # lazy: the test map imports the coverage module, which imports the simulation modules
+    from opp_repl.test.test_map.outliers import format_test_map_outliers, get_test_map_outliers
+    text = format_test_map_outliers(get_test_map_outliers(args.map_folders, min_seconds=args.min_seconds, factor=args.factor), args.output_format, top=args.top)
+    if args.output:
+        with open(args.output, "w") as f:
+            f.write(text)
+    else:
+        sys.stdout.write(text)
+
+def compare_test_map_runs_main():
+    parser = argparse.ArgumentParser(description="Compares the records of new runs (a run in coverage mode with --test-map-records), for example with a shorter simulation time limit or with fewer run numbers, with the runs of the same configs or opp test files in a test map. It lists the functions that the old runs ran and the new runs do not, and exits with 1 if one of them runs in no other run of the map. The C++ code of the new runs must be the code of the map commit.")
+    parser.add_argument("--map", dest="map_folder", required=True, metavar="FOLDER", help="the test map of the old runs, with its build tables")
+    parser.add_argument("--records", dest="records_folders", action="append", required=True, metavar="FOLDER", help="a records folder of the new runs; can be specified multiple times")
+    parser.add_argument("--json", action="store_true", help="write the comparison as JSON")
+    args = parser.parse_args(sys.argv[1:])
+    from opp_repl.test.test_map.outliers import compare_test_map_runs, format_test_map_run_comparison
+    results = compare_test_map_runs(args.map_folder, args.records_folders)
+    sys.stdout.write(json.dumps(results, indent=1) + "\n" if args.json else format_test_map_run_comparison(results))
+    sys.exit(1 if any(result["uncovered"] for result in results) else 0)
+
 def check_test_selection_main():
     parser = argparse.ArgumentParser(description="Checks a selection of the change-based test selection against two full runs: each test whose result differs between the previous result files and the result files must be in the selection of the change (check V4). Exits with 1 if the selection misses a test.")
     parser.add_argument("--changes", required=True, help="the change between the two runs, for example <commit of the previous run>..<commit of the run>")
