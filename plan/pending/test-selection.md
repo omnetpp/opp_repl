@@ -1525,7 +1525,11 @@ from a `pip install` of git, as in CI. The results:
     time; a kind of all or nothing gets all its tests. A selected test that is not at the target
     (for example a run of the map that did not end normally) does not count, because it does not
     run. The INET group decides the results in its full run (TR-CI-FULL-RUN). The JSON output and
-    the text output give the reason of the probe.
+    the text output give the reason of the probe. Done: daece0e.
+  - [x] The fields that only the selection reads select no test: `ci_files`,
+    `test_map_repository`, and `test_selection` of a kind. Before, the INET pull request of step 16,
+    which adds `.github/actions/` to `ci_files` and `ci_probe` to each kind, selected all tests
+    (R11 and E5). A moved pin with a changed `test_selection` still selects by E2 and E3.
 - [ ] opp_ci: a selection option for branch runs.
 - [ ] Later: TR-CI-EVERY-COMMIT, with the selection of each commit of a pull request (15.3).
 

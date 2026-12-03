@@ -37,8 +37,11 @@ SOURCE_EXTENSIONS = {".cc", ".cpp", ".cxx", ".c", ".C"}
 HEADER_EXTENSIONS = {".h", ".hh", ".hpp", ".hxx", ".inl", ".tcc", ".ipp"}
 # the build reads these files in the project root and in the C++ folders (rule R11)
 BUILD_FILE_NAMES = {"Makefile", "makefrag", ".oppbuildspec", ".oppfeatures", ".oppfeaturestate", ".nedfolders", ".nedexclusions"}
-# fields of a .opp file that do not change the outcome of a test
-HARMLESS_PROJECT_FIELDS = {"github_owner", "github_repository", "github_workflows"}
+# fields of a .opp file that do not change the outcome of a test: the fields of GitHub, and the fields that only the
+# selection reads (the CI files of rule H6, and the repository of the maps)
+HARMLESS_PROJECT_FIELDS = {"github_owner", "github_repository", "github_workflows", "ci_files", "test_map_repository"}
+# the test parameters of a kind that do not change the outcome of a test: the parameters of the selection
+HARMLESS_TEST_PARAMETERS = {"test_selection"}
 # the test_parameters kinds that do not run tests
 NON_TEST_KINDS = {"coverage"}
 # files of a harness commit that do not change the outcome of a test (rules H1 and H5)
@@ -1334,9 +1337,13 @@ def _select_opp(selection, change, project):
     if "test_parameters" in changed:
         before_parameters = before.get("test_parameters") or {}
         after_parameters = after.get("test_parameters") or {}
+        def without_harmless(parameters):
+            parameters = parameters or {}
+            return {name: value for name, value in parameters.items() if name not in HARMLESS_TEST_PARAMETERS} if isinstance(parameters, dict) else parameters
         for kind in sorted(set(before_parameters) | set(after_parameters)):
-            if kind not in NON_TEST_KINDS and before_parameters.get(kind) != after_parameters.get(kind):
-                if not _select_baseline_pin(selection, change, project, kind, before_parameters.get(kind) or {}, after_parameters.get(kind) or {}):
+            old, new = without_harmless(before_parameters.get(kind)), without_harmless(after_parameters.get(kind))
+            if kind not in NON_TEST_KINDS and old != new:
+                if not _select_baseline_pin(selection, change, project, kind, old, new):
                     selection.add_kind(kind, "E5", change.path, f"the test parameters of {kind} changed")
 
 # the baseline file of a statistical test: <working directory>/<ini file>-<config>-#<run>.sca

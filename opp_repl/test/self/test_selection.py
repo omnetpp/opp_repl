@@ -582,6 +582,24 @@ class SelectionTestCase(unittest.TestCase):
         _, selection = self.select({"fake.opp": self.opp_text(new_ref, mode="debug")})
         self.assertEqual({kind: reason.rule for kind, reason in selection.kinds.items()}, {"statistical": "E5"})
 
+    def test_the_fields_of_the_selection_select_no_test(self):
+        old_ref, new_ref = self.make_statistics_pins()
+        def opp_text(ref, test_selection=None, **fields):
+            parameters = {"statistical": {"defaults": {"mode": "release"}, "baseline": {"repository": "x/statistics", "ref": ref, "folder": "statistics"}}}
+            if test_selection:
+                parameters["statistical"]["test_selection"] = test_selection
+            return "SimulationProject(name=\"fake\", " + "".join(f"{name}={value!r}, " for name, value in fields.items()) + f"test_parameters={parameters!r})\n"
+        # the CI files, the repository of the maps, and the parameters of the selection of a kind
+        _, selection = self.select({"fake.opp": opp_text(old_ref, ci_files=["^_scripts/ci/"], test_map_repository={"repository": "x/maps"},
+                                                         test_selection={"ci_files": ["^x$"], "ci_probe": True, "always": ["One"]})})
+        self.assertEqual((selection.everything, selection.kinds, selection.tests), ([], {}, []))
+        # with a moved pin, only the tests whose results changed
+        _, selection = self.select({"fake.opp": opp_text(new_ref, test_selection={"ci_probe": True})})
+        self.assertEqual([(kind, key, reason.rule) for kind, key, reason in selection.tests], [("statistical", "statistical:examples/omnetpp.ini:One:#0:1s", "E2")])
+        # another field still selects all tests
+        _, selection = self.select({"fake.opp": opp_text(old_ref, cpp_folders=["src"])})
+        self.assertEqual([reason.rule for reason in selection.everything], ["R11"])
+
     def test_the_feature_tests_are_selected_by_the_class_of_the_file(self):
         _, selection = self.select({"src/a.cc": SOURCES["src/a.cc"].replace("return 1;", "return 5;")})
         self.assertEqual({kind: reason.rule for kind, reason in selection.kinds.items()}, {"feature": "V1", "validation": "V1"})
