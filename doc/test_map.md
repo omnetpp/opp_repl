@@ -505,6 +505,11 @@ the sample for check V5.
   generated class descriptors, registered serializers and singletons. For a
   changed header, rule R4 does not take such a constructor or destructor, which
   every run uses, for a reason to select all tests; the shortest run tests it.
+  The shortest run is the run with exit code 0 whose tests need the least time
+  (the sum of `elapsed` of the runs of all tests that hold it), and of the runs
+  with the same time, the run with the fewest events. A chart test holds all
+  simulations that its chart reads, so the run with the fewest events can
+  belong to charts with 1555 runs.
   "Every run" here means every run that ended normally: a run that did not, for
   example a packetdrill test without inet-gpl, has no profile, and rule 4.3
   selects it.

@@ -393,6 +393,28 @@ class SelectionTestCase(unittest.TestCase):
             json.dump(runs, f)
         self.assertEqual(TestMap(self.map_folder).get_shortest_run(), 1 << test_map.run_ids.index("r2"))
 
+    def test_the_shortest_run_is_the_run_whose_tests_need_the_least_time(self):
+        # r1 has the fewest events, but its chart also holds r3 (100 s); the chart of r2 needs 3 s
+        runs = {"r1": dict(run_entry("r1", "One"), end={"event": 10}, elapsed=1.0), "r2": dict(run_entry("r2", "Two"), end={"event": 20}, elapsed=3.0),
+                "r3": dict(run_entry("r3", "Three"), end={"event": 30}, elapsed=100.0)}
+        def shortest():
+            for name, content in (("runs.json", runs), ("tests.json", {"chart": {"chart:examples/results.anf:1": ["r1", "r3"], "chart:examples/results.anf:2": ["r2"]}})):
+                with open(os.path.join(self.map_folder, name), "w") as f:
+                    json.dump(content, f)
+            test_map = TestMap(self.map_folder)
+            return test_map.run_ids[test_map.get_shortest_run().bit_length() - 1]
+        self.assertEqual(shortest(), "r2")
+        # the same time (101 s for each run): the run with the fewest events
+        runs["r2"]["elapsed"] = 101.0
+        self.assertEqual(shortest(), "r1")
+        # a run without a time counts as the median time of the runs (50.5 s)
+        runs["r2"]["elapsed"] = None
+        self.assertEqual(shortest(), "r2")
+        # a map without times: the run with the fewest events
+        for run in runs.values():
+            run["elapsed"] = None
+        self.assertEqual(shortest(), "r1")
+
     def test_a_ned_change_selects_the_runs_of_an_own_program(self):
         # rule N6: r2 is the run of a test with its own program (%testprog), which has no NED types; a changed NED file
         # whose types no run used selects it, and no other run

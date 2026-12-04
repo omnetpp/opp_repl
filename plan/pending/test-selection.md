@@ -1615,6 +1615,13 @@ from a `pip install` of git, as in CI. The results:
     template. `TestMap.get_shortest_run` gives the run that ended normally with the fewest
     events. With only the changes of PR #1502 on the map commit 86cb985b6c, the selection gives
     905 instead of 4726 fingerprint tests: R2 of `computeNumberOfBccEncoders` gives 899 of them.
+    Since step 22 of the INET plan `ci-turnaround.md` (2026-12-04), the shortest run is the run
+    whose tests need the least time: the sum of `elapsed` of the runs of all tests that hold the
+    run, each run once. Of the runs with the same time, it is the run with the fewest events, and a
+    map without times keeps the fewest events. In the chart map of 20bfe3ae26, the run with the
+    fewest events (20) belonged to the 4 charts of `Pathloss.anf` (1555 runs, 26 min), which took
+    2:49 min of the chart job of INET #1579; the cheapest run belongs to 2 charts with 1 run and 2 s.
+    In the statistical and fingerprint maps, the run with the fewest events cost 4 s and 2 s.
 - [x] R3 for the opp tests: select only the tests whose `.test` file names the changed file (a
   line number reaches a text output only with the name of the file). Phase 3 measured 296
   module and 654 protocol tests for a comment in line 1 of `Ipv4.cc`. Dropped on 2026-11-29:

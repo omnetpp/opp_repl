@@ -501,15 +501,41 @@ class TestMap:
 
     def get_shortest_run(self):
         """
-        Returns the bit of the run with exit code 0 that ended normally with the fewest events, or 0 for a
-        map without one. A run with another exit code stops early, for example at an error in the
-        initialization, and its end has no event number. The run of a test with its own program is not
-        the shortest run: its end, if any, is the end of one of its processes.
+        Returns the bit of the run with exit code 0 that ended normally and whose tests need the least time, or
+        0 for a map without one (rule R4). The time of the tests of a run is the sum of ``elapsed`` of the runs of
+        all tests that hold the run, each run once, because the kind then runs these tests; a run without a time
+        counts as the median time of the runs. Of the runs with the same time, it is the run with the fewest
+        events. A map without times takes the run with the fewest events. A chart test holds all simulations that
+        its chart reads: in the chart map of INET 20bfe3ae26, the run with the fewest events belongs to 4 charts
+        with 1555 runs and 26 min, and the cheapest run to 2 charts with 1 run and 2 s.
+
+        A run with another exit code stops early, for example at an error in the initialization, and its end has
+        no event number. The run of a test with its own program is not the shortest run: its end, if any, is the
+        end of one of its processes.
         """
         events = lambda index: ((self.runs[self.run_ids[index]].get("end") or {}).get("event") or 0, index)
         normal = [index for index, run_id in enumerate(self.run_ids) if self.runs[run_id].get("normal_end", True) and self.runs[run_id].get("exit_code", 0) == 0
                   and not self.runs[run_id].get("own_program", False)]
-        return 1 << min(normal, key=events) if normal else 0
+        if not normal:
+            return 0
+        known = [run["elapsed"] for run in self.runs.values() if run.get("elapsed") is not None]
+        if not known:
+            return 1 << min(normal, key=events)
+        median = statistics.median(known)
+        holders = collections.defaultdict(set)
+        for kind, tests in self.tests.items():
+            for key, run_ids in tests.items():
+                for run_id in run_ids:
+                    holders[run_id].add((kind, key))
+        costs = {}
+        def get_cost(index):
+            run_id = self.run_ids[index]
+            test_keys = frozenset(holders.get(run_id, ())) or run_id
+            if test_keys not in costs:
+                run_ids = set().union(*(self.tests[kind][key] for kind, key in test_keys)) if isinstance(test_keys, frozenset) else {run_id}
+                costs[test_keys] = sum(median if self.runs.get(other, {}).get("elapsed") is None else self.runs[other]["elapsed"] for other in run_ids | {run_id})
+            return costs[test_keys]
+        return 1 << min(normal, key=lambda index: (get_cost(index), events(index)))
 
 #
 # the rules
@@ -1140,8 +1166,9 @@ def _select_changed_headers(selection, changed_headers):
     a singleton. Its change can change a run only through the state of that object, which the run reads
     with another function that this rule still sees, so the rule does not select all runs for it. A run
     that did not end normally can have no records, for example a packetdrill test or a crash, and rule
-    4.3 selects it anyway, so "every run" means every run that ended normally. The shortest run tests
-    these functions, so a crash in them is still found. The assumption fails for such
+    4.3 selects it anyway, so "every run" means every run that ended normally. The shortest run (the run
+    whose tests need the least time, see ``TestMap.get_shortest_run``) tests these functions, so a crash
+    in them is still found. The assumption fails for such
     a constructor that writes a value of the changed header into a registry of another translation unit;
     the checks V4 and V5 measure the misses.
     """
