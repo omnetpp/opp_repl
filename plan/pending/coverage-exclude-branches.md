@@ -51,5 +51,11 @@ with clang 21 on a small program), so only the source text can find them.
    (the CI version) gives the same 61.3 % (53287 of 86992), and line 26 of
    `RecipientBlockAckAgreement.cc` has no branch marker. 113 removed lines
    do not hold the macro: all are continuation lines of `EV` statements.
-3. [ ] INET: the patterns in `inet.opp`.
+3. [x] INET: the patterns in `inet.opp`: commit 81da5088d0 on
+   `topic/coverage-exclude-branches` (worktree
+   `inet-coverage-exclude-branches`), on master 545294c38a. The text is the
+   same as in `opp_repl/opp/inet.opp`. `opp_coverage_report --load` of that
+   worktree gives 61.29 % on the 2026-11-30 lcov file (the sources of the
+   newer master move some lines). `check-commits.sh` and
+   `check-classification.sh` pass; the 278 opp_repl self tests pass.
 4. [ ] Land: push opp_repl `main` and `github_ci`, land the INET change.
