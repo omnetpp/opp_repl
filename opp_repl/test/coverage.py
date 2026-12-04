@@ -1,8 +1,10 @@
+import bisect
 import fnmatch
 import glob
 import json
 import logging
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -16,6 +18,9 @@ __sphinx_mock__ = True # ignore this module in documentation
 _logger = logging.getLogger(__name__)
 
 _METRICS = ["lines", "functions", "branches"]
+
+# a C++ comment, string literal or character literal; a ' after a letter or digit is a digit separator (1'000)
+_COMMENT_OR_LITERAL = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|(?<!\w)'(?:\\.|[^'\\\n])*'""", re.DOTALL)
 
 def get_coverage_tool(simulation_project, name, mode="coverage"):
     """
@@ -237,6 +242,56 @@ def merge_lcov_tests(tests):
             merged_record["function_lines"].update(record["function_lines"])
     return merged
 
+def get_excluded_branch_lines(text, patterns):
+    """
+    Returns the numbers of the lines of C++ *text* that belong to a statement that starts at a match of
+    one of the regular expressions *patterns*: the lines from the match to the first ``;`` outside
+    brackets, or to a closing bracket that ends an enclosing expression. Comments and literals neither
+    match nor end a statement.
+    """
+    code = _COMMENT_OR_LITERAL.sub(lambda match: re.sub(r"[^\n]", " ", match.group()), text)
+    line_starts = [0] + [match.end() for match in re.finditer("\n", code)]
+    lines = set()
+    for match in re.finditer("|".join(f"(?:{pattern})" for pattern in patterns), code):
+        depth, end = 0, match.end()
+        while end < len(code):
+            c = code[end]
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+                if depth < 0:
+                    break
+            elif c == ";" and depth == 0:
+                break
+            end += 1
+        lines.update(range(bisect.bisect_right(line_starts, match.start()), bisect.bisect_right(line_starts, end) + 1))
+    return lines
+
+def exclude_coverage_branches(tests, patterns, root_folder):
+    """
+    Removes from *tests* (see :py:func:`read_lcov_files`) the branches of the statements that start at a
+    match of *patterns* (see :py:func:`get_excluded_branch_lines`), and returns *tests*. The source paths
+    are relative to *root_folder*; the branches of a source file that is not there stay.
+    """
+    excluded_lines = {}
+    for records in tests.values():
+        for source, record in records.items():
+            if not record["branches"]:
+                continue
+            if source not in excluded_lines:
+                file_name = os.path.join(root_folder, source)
+                if os.path.isfile(file_name):
+                    with open(file_name, errors="replace") as f:
+                        excluded_lines[source] = get_excluded_branch_lines(f.read(), patterns)
+                else:
+                    _logger.warning(f"Cannot exclude the branches of the missing source file {file_name}")
+                    excluded_lines[source] = set()
+            lines = excluded_lines[source]
+            if lines:
+                record["branches"] = {key: count for key, count in record["branches"].items() if key[0] not in lines}
+    return tests
+
 def count_coverage(records):
     """Returns the number of items that ran (``hit``) and of all items (``found``) of each metric in *records*."""
     result = {metric: {"hit": 0, "found": 0} for metric in _METRICS}
@@ -348,8 +403,10 @@ def coverage_report(lcov_files, output_folder=".", previous_file=None, html=Fals
             An earlier ``summary.json`` or history file. The summary gives the change against it.
 
         simulation_project (:py:class:`SimulationProject <opp_repl.simulation.project.SimulationProject>` or None):
-            Gives the ``areas`` pattern of the ``report`` aspect of its ``coverage`` test parameters, and
-            the root folder in which ``genhtml`` finds the sources.
+            Gives the ``areas`` pattern and the ``exclude_branches`` patterns of the ``report`` aspect of
+            its ``coverage`` test parameters, and the root folder in which the report finds the sources.
+            The branches of the statements that start at a match of ``exclude_branches`` do not count
+            (see :py:func:`exclude_coverage_branches`).
 
         commit, date (string or None):
             Recorded in the summary.
@@ -358,7 +415,10 @@ def coverage_report(lcov_files, output_folder=".", previous_file=None, html=Fals
         the summary.
     """
     tests = read_lcov_files(lcov_files)
-    area_pattern = simulation_project.test_parameters.get("coverage", {}).get("report", {}).get("areas") if simulation_project else None
+    report_parameters = simulation_project.test_parameters.get("coverage", {}).get("report", {}) if simulation_project else {}
+    area_pattern = report_parameters.get("areas")
+    if report_parameters.get("exclude_branches"):
+        exclude_coverage_branches(tests, report_parameters["exclude_branches"], simulation_project.get_full_path("."))
     summary = {"commit": commit, "date": date, **summarize_coverage(tests, area_pattern)}
     previous = read_coverage_summary(previous_file) if previous_file else None
     summary["change"] = get_coverage_change(summary, previous) if previous else None

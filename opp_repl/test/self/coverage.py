@@ -55,6 +55,34 @@ DA:6,0
 end_of_record
 """
 
+# the exclude_branches patterns of INET's .opp file
+EXCLUDE_BRANCHES = ["\\bASSERT2?\\s*\\(", "\\bEV(_(FATAL|ERROR|WARN|INFO|DETAIL|DEBUG|TRACE))?(_C)?\\b"]
+
+# the statements of lines 3, 5-6, 8-9 and 10-11 match; a comment, a literal or a style macro does not
+SOURCE_WITH_MACROS = """// EV << "a comment" is no statement
+int f(int x) {
+    ASSERT(x > 0);
+    if (x > 1) y = 2;
+    EV_INFO << "a; b"
+            << (x ? 1 : 2) << endl;
+    os << EV_BOLD << "x" << EV_NORMAL;
+    EV_DETAIL_C("category") << "c"
+                            << endl;
+    ASSERT2(g(x,
+              y), "text; more text");
+    const char *s = "ASSERT(", c = ';';
+    return x ? 1 : 0;
+}
+"""
+
+class FakeSimulationProject:
+    def __init__(self, root_folder, report_parameters):
+        self.root_folder = root_folder
+        self.test_parameters = {"coverage": {"report": report_parameters}}
+
+    def get_full_path(self, path):
+        return os.path.abspath(os.path.join(self.root_folder, path))
+
 class CoverageReportTestCase(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -130,6 +158,22 @@ class CoverageReportTestCase(unittest.TestCase):
         self.assertEqual(history["commit"], "abc")
         self.assertNotIn("files", history)
         self.assertIn("src/inet/b/B.cc", read_coverage_summary(os.path.join(output_folder, "summary.json"))["files"])
+
+    def test_excluded_branch_lines_cover_the_whole_statement(self):
+        self.assertEqual(get_excluded_branch_lines(SOURCE_WITH_MACROS, EXCLUDE_BRANCHES), {3, 5, 6, 8, 9, 10, 11})
+
+    def test_report_leaves_out_the_branches_of_excluded_statements(self):
+        # line 11 of A.cc is an ASSERT, line 21 is a branch of the model
+        os.makedirs(os.path.join(self.folder.name, "src/inet/a"))
+        self.write("src/inet/a/A.cc", "\n" * 10 + "    ASSERT(x);\n" + "\n" * 9 + "    if (x) g();\n")
+        output_folder = os.path.join(self.folder.name, "report")
+        project = FakeSimulationProject(self.folder.name, {"exclude_branches": EXCLUDE_BRANCHES})
+        summary = coverage_report([self.fingerprint_file, self.module_file], output_folder=output_folder, simulation_project=project)
+        self.assertEqual(self.counts(summary["totals"]), {"lines": (4, 6), "functions": (2, 3), "branches": (1, 2)})
+        with open(os.path.join(output_folder, "coverage.lcov")) as f:
+            text = f.read()
+        self.assertNotIn("BRDA:11,", text)
+        self.assertIn("BRDA:21,0,0,1\n", text)
 
     def test_rewrite_makes_paths_relative_and_names_the_test(self):
         text = "SF:/root/src/a/A.cc\nDA:1,1\nend_of_record\nTN:old\nSF:/root/src/b/B.cc\nend_of_record\n"

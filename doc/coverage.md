@@ -65,13 +65,28 @@ in its `.opp` file controls the reports:
 - **`areas`** — a folder pattern, for example `src/inet/*`. The summary gives
   the totals of each folder that matches it. Files outside these folders go
   to the area `other`.
+- **`exclude_branches`** — a list of regular expressions. The branches of a
+  statement that starts at a match do not count in the summary and in the
+  HTML of `opp_coverage_report`. The statement goes from the match to the
+  first `;` outside brackets. Comments and string literals do not match. The
+  filter works on lines, because an lcov branch has no column: a branch of
+  other code on the same line also goes, for example the `if` of
+  `if (x) ASSERT(y);`. The report needs the sources in the project folder.
 
 INET's entry leaves out the generated message files and the third-party code
-(the lwIP stack and `src/3rdparty`):
+(the lwIP stack and `src/3rdparty`). Its branches leave out the `ASSERT`
+statements and the `EV` log statements:
 
 ```python
-"coverage": {"report": {"exclude": ["_m\\.(cc|h)$", "/lwip/", "/3rdparty/"], "areas": "src/inet/*"}},
+"coverage": {"report": {"exclude": ["_m\\.(cc|h)$", "/lwip/", "/3rdparty/"], "areas": "src/inet/*",
+                        "exclude_branches": ["\\bASSERT2?\\s*\\(", "\\bEV(_(FATAL|ERROR|WARN|INFO|DETAIL|DEBUG|TRACE))?(_C)?\\b"]}},
 ```
+
+The `ASSERT` macro of OMNeT++ expands to `(expr) ? 0 : throw ...`, and
+`llvm-cov` puts the branch of `expr` on the line of the `ASSERT`. A test that
+passes never takes the `throw` side. An `EV` macro expands to a `?:` on the log
+predicate, so its branch only shows if logging was on in a run. Without the
+filter, both macros show as branches that are only half covered.
 
 ## Python API
 
@@ -129,8 +144,9 @@ match the new one.
 
   `previous_file` is an earlier `summary.json` or history file. The summary
   then gives the change of each total, in percentage points, against its last
-  entry. `simulation_project` gives the `areas` pattern and the root folder in
-  which `genhtml` finds the sources. `commit` and `date` go into the summary.
+  entry. `simulation_project` gives the `areas` pattern, the `exclude_branches`
+  patterns and the root folder in which the report finds the sources. `commit`
+  and `date` go into the summary.
 
 ## Command line
 
@@ -144,7 +160,7 @@ opp_coverage_report -p inet unit.lcov module.lcov -o report --previous history.j
 ```
 
 `opp_coverage_report` prints `summary.md`. It also works without a project;
-then the summary has no areas.
+then the summary has no areas, and all branches count.
 
 ## Coverage in CI
 
