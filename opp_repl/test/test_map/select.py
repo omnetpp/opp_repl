@@ -1704,11 +1704,14 @@ def _warn_about_an_old_map(test_map):
 
 def _add_sample(kind_selection, test_map, sample, seed):
     # check V5 of an update of the map: random tests that the selection does not give (at C, if the
-    # tests at C are known), one test after the other, until their runs reach the part *sample* of
-    # the runs that no selected test has; then also each other such test whose runs are all in the
-    # sample. A chart test has up to 2168 runs, and all tests of 5% of the runs were almost all
-    # charts. A test with more runs than the rest of the part goes into the sample only as the first
-    # test, so the sample stays near the part.
+    # tests at C are known), one test after the other, until the time of their runs (``elapsed``)
+    # reaches the part *sample* of the time of the runs that no selected test has; then also each
+    # other such test whose runs are all in the sample. A test whose new runs need more time than the
+    # rest of the part does not go into the sample, also not as the first test: a chart test has up
+    # to 2168 runs and 47 min, and a sample of 5% of the runs took 100 min of the 358 min of the chart
+    # map (median of 300 seeds). A run without a time counts as the median time of the runs. A map
+    # without times counts the runs, and there a test with more runs than the rest of the part goes
+    # into the sample only as the first test, so the sample stays near the part.
     if not 0 < sample <= 1:
         raise Exception(f"The sample {sample} is not more than 0 and at most 1")
     kind = kind_selection.kind
@@ -1717,16 +1720,31 @@ def _add_sample(kind_selection, test_map, sample, seed):
     selected_runs = set().union(*(runs for key, runs in test_runs.items() if key in kind_selection.selected))
     candidates = sorted(key for key, runs in test_runs.items() if key not in kind_selection.selected and runs - selected_runs)
     candidate_runs = set().union(*(test_runs[key] for key in candidates)) - selected_runs
-    count = min(len(candidate_runs), math.ceil(sample * len(candidate_runs)))
+    times = {run_id: test_map.runs.get(run_id, {}).get("elapsed") for run_id in candidate_runs}
+    known = [time for time in times.values() if time is not None]
+    if known:
+        median = statistics.median(known)
+        def get_cost(run_ids):
+            return sum(median if times[run_id] is None else times[run_id] for run_id in run_ids)
+        part = sample * get_cost(candidate_runs)
+    else:
+        get_cost = len
+        part = min(len(candidate_runs), math.ceil(sample * len(candidate_runs)))
     sample_runs = set()
+    cost = 0
     for key in random.Random(f"{seed}:{kind}").sample(candidates, len(candidates)):
-        if len(sample_runs) >= count:
+        if cost >= part:
             break
-        runs = sample_runs | (test_runs[key] - selected_runs)
-        if not sample_runs or len(runs) <= count:
-            sample_runs = runs
+        new_runs = test_runs[key] - selected_runs - sample_runs
+        new_cost = cost + get_cost(new_runs)
+        if new_cost <= part or (not known and not sample_runs):
+            sample_runs |= new_runs
+            cost = new_cost
     sampled = [key for key in candidates if test_runs[key] & sample_runs and test_runs[key] <= sample_runs | selected_runs]
-    reason = Reason("V5", None, f"the random sample of {len(sampled)} tests with {len(sample_runs)} of the {len(candidate_runs)} runs that the selection does not give", None)
+    detail = f"the random sample of {len(sampled)} tests with {len(sample_runs)} of the {len(candidate_runs)} runs that the selection does not give"
+    if known:
+        detail += f", {cost:.0f} of {get_cost(candidate_runs):.0f} s"
+    reason = Reason("V5", None, detail, None)
     for key in sampled:
         kind_selection.selected.setdefault(key, []).append(reason)
 
@@ -1788,10 +1806,12 @@ def select_tests(simulation_project=None, changes=WORKTREE, map_folder=None, kin
             opp_repl commits, the compiler, the features) gives a warning instead of selecting all tests.
 
         sample (float or None):
-            Also select this part (more than 0, at most 1) of the runs of each kind whose tests the
-            selection does not give, with the rule V5: random tests, one after the other, until their
-            runs reach this part, and then each other test whose runs are all in the sample. A test
-            with more runs than the rest of the part goes into the sample only as the first test.
+            Also select this part (more than 0, at most 1) of the run time of the runs of each kind
+            whose tests the selection does not give, with the rule V5: random tests, one after the
+            other, until the time of their runs reaches this part, and then each other test whose runs
+            are all in the sample. A test whose runs need more than the rest of the part does not go
+            into the sample. A map without times counts the runs, and there a test with more runs than
+            the rest of the part goes into the sample only as the first test.
             The seed is the target commit, so each split of a run and the update of the map get the
             same sample. Check V5 of an update of the map compares their new records with the old map
             (section 15.6 of the test selection plan).

@@ -1914,7 +1914,8 @@ The sample: `--sample FRACTION` of the run commands and of `opp_select_tests` al
 random part of the tests that the selection does not give, with the reason `sample`. The seed is
 the target commit, so each split and the job `test-map` get the same sample. The push run uses 5%
 (about 90 of the 1847 runs), and the replay of the check V5 decides a better value. The part is a
-part of the runs, and the sample takes whole tests until their runs reach it (15.7).
+part of the run time of the runs, and the sample takes whole tests until the time of their runs
+reaches it (15.7). A map without times counts the runs.
 
 The INET workflow:
 
@@ -2027,6 +2028,13 @@ found two defects:
   too. On the chart map, 500 seeds gave a median of 215 runs (90% at most 238) and about 181 of the
   236 charts. A plain sample of 5% of the charts gave a mean of 994 runs, because 14 charts have
   more than 238 runs. On the fingerprint and statistical maps, the sample keeps 93 and 47 runs.
+  Since step 21 of the INET plan `ci-turnaround.md` (2026-12-04), the part is a part of the run time
+  (`elapsed`), not of the number of runs, and a test whose runs need more than the rest of the part
+  does not go into the sample, also not as the first test. A run without a time counts as the median
+  time, and a map without times counts the runs as before. The cause: in the group of INET #1579,
+  the sample took the 6 charts of `fragmentation` (210 runs, 8368 s), so split 0 of the chart map ran
+  35 min. On the chart map of 20bfe3ae26 (4751 runs, 358 min), 300 seeds gave a median of 99.9 min
+  by runs and 161.5 min at most; by time, each seed gives 17.9 min (about 123 charts).
 - Check V5 failed for 5 runs: their records had a failed lookup of an `.sca` file of another
   showcase. The NED walk of omnetpp also lists the result folders, and another run replaced the
   file between the `glob` and the `stat`. The raw traces of 4350 runs had 4 such lines. Since

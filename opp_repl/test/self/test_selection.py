@@ -699,6 +699,29 @@ class SelectionTestCase(unittest.TestCase):
         self.assertEqual(sample(1, "c1", selected=["chart:examples/results.anf:3"]),
                          {"chart:examples/results.anf:1", "chart:examples/results.anf:2", "chart:examples/results.anf:4"})
 
+    def test_the_sample_of_a_map_with_times_takes_whole_tests_until_their_time_reaches_the_part(self):
+        import random
+        from opp_repl.test.test_map.select import KindSelection, _add_sample
+        # 10 charts of 1 s and a chart of 90 s; t0 has no time, so it counts as the median time (1 s). 5% of the 100 s is
+        # 5 s: the sample takes 5 charts of 1 s, and the chart of 90 s never goes into it, also not as the first test
+        times = {f"t{i}": 1.0 for i in range(10)}
+        times.update(t0=None, heavy=90.0)
+        for run_id, elapsed in times.items():
+            self.test_map.runs[run_id] = {"elapsed": elapsed}
+        self.test_map.tests["chart"] = {f"chart:examples/results.anf:{run_id}": [run_id] for run_id in times}
+        heavy_first = 0
+        for seed in range(50):
+            kind_selection = KindSelection("chart")
+            kind_selection.selected = {}
+            _add_sample(kind_selection, self.test_map, 0.05, str(seed))
+            self.assertEqual(len(kind_selection.selected), 5)
+            self.assertNotIn("chart:examples/results.anf:heavy", kind_selection.selected)
+            self.assertTrue(all(reasons[0].detail.endswith(", 5 of 100 s") for reasons in kind_selection.selected.values()))
+            order = random.Random(f"{seed}:chart").sample(sorted(self.test_map.tests["chart"]), len(times))
+            heavy_first += order[0] == "chart:examples/results.anf:heavy"
+        # the seeds include a sample whose first random test is the chart of 90 s
+        self.assertGreater(heavy_first, 0)
+
     def add_release_only_block(self, names=[], includes=[]):
         with open(os.path.join(self.map_folder, "release-only.json"), "w") as f:
             json.dump({"blocks": [{"path": "src/a.h", "lines": [2, 4], "names": names, "includes": includes, "inside_function": False, "runs": ["r1"]}]}, f)

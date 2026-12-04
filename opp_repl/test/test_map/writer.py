@@ -763,8 +763,8 @@ def update_test_map(simulation_project=None, records_folders=None, output_folder
             does not give differs from the old map (check V5).
 
         sample (float or None):
-            With *update_from*: the part of the runs whose tests the selection does not give that also
-            run, chosen test by test at random, for check V5.
+            With *update_from*: the part of the run time of the runs whose tests the selection does not
+            give that also runs, chosen test by test at random, for check V5.
 
         kwargs (dict):
             The parameters of the run command of each kind, for example
