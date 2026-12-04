@@ -381,6 +381,21 @@ class WriterTestCase(unittest.TestCase):
         # no process wrote a profile, for example a skip without inet-gpl or a process that a timeout killed
         self.assertFalse(is_normal_end(dict(record, profile=False)))
 
+    def test_an_unsupported_run_ends_normally_without_a_profile(self):
+        # a %testprog program that decides the result of its test without a simulation prints #UNSUPPORTED, for example the
+        # packetdrill wrapper of a script that INET cannot run; opp_test gives FAIL (exit code 2), and no process writes a profile
+        self.assertEqual(read_unsupported("x\n#UNSUPPORTED: mid-script tc qdisc  \nPACKETDRILL a: FAIL (INET_UNSUPPORTED_CONFIG: x)\n"), "mid-script tc qdisc")
+        self.assertEqual(read_unsupported("#UNSUPPORTED\n"), "")
+        self.assertIsNone(read_unsupported("x #UNSUPPORTED: not at the start of a line\n#SKIPPED: another word\n"))
+        record = {"exit_code": 2, "profile": False, "sections": [], "ned_types": None, "own_program": True, "end": None, "unsupported": "mid-script tc qdisc"}
+        self.assertTrue(is_unsupported(record))
+        self.assertTrue(is_normal_end(record))
+        # the line and a profile: the program started a simulation, so the line is wrong, and the usual rules apply
+        self.assertFalse(is_unsupported(dict(record, profile=True)))
+        self.assertFalse(is_normal_end(dict(record, profile=True)))
+        # no line and no profile, for example a crash
+        self.assertFalse(is_normal_end(dict(record, unsupported=None)))
+
     def test_a_run_that_stops_at_an_error_ended_normally(self):
         # an error that a test expects, or the prompt of an interactive config, with the profile that the process writes at
         # its exit: a normal end, but not without the profile (a crash) or the NED types
@@ -481,6 +496,25 @@ class WriterTestCase(unittest.TestCase):
         with open(os.path.join(self.folder.name, "first", "runs.json")) as f:
             map_runs = json.load(f)
         self.assertEqual([run_id for run_id, run in map_runs.items() if run.get("own_program")], [records[1]["id"]])
+
+    def test_an_unsupported_run_keeps_its_reason_in_the_map(self):
+        # the map keeps the reason, so the record of an update that keeps the run ends normally again without a profile
+        import json
+        records = read_test_map_records([self.records_folder])
+        records[1] = dict(records[1], kind="protocol", key="protocol:tests/protocol/x/P.test", ini_file=None, sections=[], ned_types=None, own_program=True,
+                          exit_code=2, profile=False, functions=[], unsupported="mid-script tc qdisc")
+        runs = self.assert_same_map_again(records)
+        self.assertEqual([run.get("unsupported") for run in runs], [None, "mid-script tc qdisc", None])
+        self.assertEqual([run["profile"] for run in runs], [True, False, True])
+        self.assertEqual([is_normal_end(run) for run in runs], [True, True, True])
+        with open(os.path.join(self.folder.name, "first", "runs.json")) as f:
+            map_runs = json.load(f)
+        self.assertEqual({run_id: run["unsupported"] for run_id, run in map_runs.items() if "unsupported" in run}, {records[1]["id"]: "mid-script tc qdisc"})
+        self.assertTrue(map_runs[records[1]["id"]]["normal_end"])
+        # the line and a profile: the map does not keep the line
+        records[1] = dict(records[1], profile=True, exit_code=0)
+        runs = self.assert_same_map_again(records)
+        self.assertEqual([run.get("unsupported") for run in runs], [None, None, None])
 
     def test_the_build_tables_of_another_commit_are_refused(self):
         build_tables = dict(self.build_tables, functions=[["_Z1fv", "src/a/A.cc", 11, 20]] + self.build_tables["functions"][1:])

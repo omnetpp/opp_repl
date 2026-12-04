@@ -1500,6 +1500,23 @@ from a `pip install` of git, as in CI. The results:
   runs of 4.3) and 8 instead of 10 module tests; a change of `TcpConnection::processTimer` 331
   instead of 473 protocol tests (161 packetdrill tests by R2); a changed parameter of `Aodv.ned`
   selects all 306 packetdrill tests and the 2 module tests by N6, as before by 4.3.
+- [x] The unsupported runs (step 23 of the INET plan `ci-turnaround.md`; the user chose it on
+  2026-12-04, with a generic word in place of an output line in `inet.opp`). Facts: the 3
+  packetdrill runs of 4.3 above are the only runs of the 8 INET maps that did not end normally, and
+  they cost a protocol job (2.5 min) in each pull request with a relevant change. inet-gpl gives
+  them the verdict `INET_UNSUPPORTED_CONFIG` before it starts a simulation, so no INET code runs.
+  The change: a test program that decides the result of its test without a simulation prints
+  `#UNSUPPORTED: <reason>`, in the form of the `#SKIPPED` line of `opp_test` (POSIX 1003.3 and LLVM
+  lit use the word for a test that needs a feature that the system under test does not have).
+  `opp_test` does not know the word, so the 3 tests stay expected FAIL. The record of an opp test
+  has the reason in `unsupported`; a run with the reason and no profile ends normally, the map
+  keeps the reason, and rule N6 does not select the run. A run with the reason and a profile
+  started a simulation, so the reason is wrong, and the usual rules apply. Check V5 compares the
+  reason. inet-gpl prints the word for `INET_UNSUPPORTED_CONFIG`. The self tests cover the word,
+  the normal end, the map and its rebuilt records, and N6. Checked with `opp_test` on the wrapper
+  of `tcp/linux/tcp_user_timeout_user-timeout-probe` and the changed inet-gpl: FAIL with exit code
+  2 as before, and the output gives the reason and a normal end. The change applies with the
+  first protocol map after both parts.
 - [ ] Rule H6 by use, and the probe (step 16 of the INET plan `ci-turnaround.md`; the user chose
   it on 2026-12-03). Facts: 26 of the 48 INET pull requests that landed from 2026-11-26 to
   2026-12-03 changed only CI, plan and documentation files. A change of a file in

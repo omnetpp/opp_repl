@@ -228,7 +228,7 @@ class OppTestTask(TestTask):
 
     def write_test_map_record(self, recorder, subprocess_result, args, test_directory):
         """Writes the record of the run of the test for the test map (see :py:mod:`opp_repl.test.test_map.record`)."""
-        from opp_repl.test.test_map.record import read_end_of_run, read_instantiated_ned_types
+        from opp_repl.test.test_map.record import read_end_of_run, read_instantiated_ned_types, read_unsupported
         root_folder = self.simulation_project.get_full_path(".")
         output = ""
         for name in ("test.out", "test.err"):
@@ -245,6 +245,8 @@ class OppTestTask(TestTask):
                                # takes the place of the NED types (see is_normal_end())
                                "ned_types": None if self.has_testprog() else read_ned_types_file(test_directory),
                                "own_program": self.has_testprog(),
+                               # the test program decided the result without a simulation (see is_unsupported())
+                               "unsupported": read_unsupported(output),
                                "includes": get_build_includes(test_directory, root_folder)})
 
 # the wrapper of a test program for the test map: it moves the lines of the instantiated NED types

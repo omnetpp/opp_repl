@@ -496,8 +496,9 @@ class TestMap:
         return sum(1 << index for index, run_id in enumerate(self.run_ids) if not self.runs[run_id].get("normal_end", True))
 
     def get_own_program_runs(self):
-        """Returns the runs of the opp tests with their own program (``%testprog``), which have no NED types (rule N6)."""
-        return sum(1 << index for index, run_id in enumerate(self.run_ids) if self.runs[run_id].get("own_program", False))
+        """Returns the runs of the opp tests with their own program (``%testprog``), which have no NED types (rule N6),
+        without the unsupported runs: their program started no simulation, so they read no NED file."""
+        return sum(1 << index for index, run_id in enumerate(self.run_ids) if self.runs[run_id].get("own_program", False) and self.runs[run_id].get("unsupported") is None)
 
     def get_shortest_run(self):
         """

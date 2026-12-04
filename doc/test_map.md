@@ -132,6 +132,17 @@ the field `own_program`. For such a run, each changed NED file selects the test
 with exit code 0: the program can start more than one process, and only an exit
 code 0 shows that each of them ended without an error and wrote its profile.
 
+A test program that decides the result of its test without a simulation prints
+the line `#UNSUPPORTED: <reason>`, in the form of the `#SKIPPED` line of
+`opp_test`. For example, inet-gpl prints it for a packetdrill script that needs a
+feature that INET does not model. `opp_test` does not know the word, so the
+result of the test does not change. The record has the reason in the field
+`unsupported`. A run with the line and without a profile is unsupported: it reads
+no code of the project, so it ends normally without a profile, and rule N6 does
+not select it. Its `.test` file, the CI files and the environment still select it.
+A run with the line and a profile started a simulation, so the line is wrong, and
+the usual rules apply.
+
 A chart test draws a chart of an `.anf` file from the results of the
 simulations of the folder of the file. Its simulations write the records, with
 the kind `chart`, and the run writes `chart-tests.json` into the records folder:
@@ -198,7 +209,7 @@ file tells which runs used which part of the source file of the same name:
 | `examples/.../omnetpp.ini.json` | `sections`: for each section, the runs whose section chain has it |
 | `<path>.json` of another file | `data`: the runs that read or examined the file (only files that git tracks), or that looked it up and did not find it |
 | `<folder>/index.json` | the number of runs that used something below the folder, for each kind; `listed`: the runs that listed the folder |
-| `runs.json` | for each run: its key, exit code, end, section chain, `normal_end`, and `commit`, the commit of its record; `own_program` for the run of a `%testprog` test |
+| `runs.json` | for each run: its key, exit code, end, section chain, `normal_end`, and `commit`, the commit of its record; `own_program` for the run of a `%testprog` test; `unsupported`, the reason, for an unsupported run |
 | `tests.json` | for each test kind and test key: its runs |
 | `emitter-sets.json` | the sets of more than 20 translation units that emit a function, by id |
 | `release-only.json` | the blocks that only a release build compiles, with their names, the project files that they include, and their runs (see below) |
@@ -522,9 +533,9 @@ the sample for check V5.
   into a registry of another translation unit. The checks V4 and V5 measure
   the misses. A function of all runs that is not a constructor or destructor,
   for example a registry function, still selects all tests.
-- A run that does not end normally (no profile, no section chain, no NED
-  types except for the run of a `%testprog` test with exit code 0, or a
-  CPU-time or real-time limit stopped it) has `normal_end` false in
+- A run that does not end normally (no profile except for an unsupported run,
+  no section chain, no NED types except for the run of a `%testprog` test with
+  exit code 0, or a CPU-time or real-time limit stopped it) has `normal_end` false in
   `runs.json`, and the selection always selects it. A run that ends with an
   error, for example one that a test expects, ends normally: it stops at the
   same point each time, and the process writes its profile when it exits. A

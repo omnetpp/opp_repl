@@ -430,6 +430,16 @@ class SelectionTestCase(unittest.TestCase):
             selected, selection = self.select({"src/X.ned": "package inet;\nsimple X {}\n"})
         self.assertEqual(selected, {"r2"})
         self.assertEqual([reason.rule for _, reason in selection.entries], ["N6"])
+        # an unsupported run (#UNSUPPORTED, no profile) started no simulation, so it read no NED file
+        runs["r2"]["unsupported"] = "mid-script tc qdisc"
+        with open(os.path.join(self.map_folder, "runs.json"), "w") as f:
+            json.dump(runs, f)
+        self.test_map = TestMap(self.map_folder)
+        self.assertEqual(self.test_map.get_own_program_runs(), 0)
+        with unittest.mock.patch("opp_repl.test.test_map.select.read_ned_declared_types", types), \
+             unittest.mock.patch("opp_repl.test.test_map.select._check_ned_duplicates", lambda *args: None):
+            selected, selection = self.select({"src/X.ned": "package inet;\nsimple X {}\n"})
+        self.assertEqual(selected, set())
 
     def test_the_names_of_lambdas(self):
         from opp_repl.test.test_map.select import _is_lambda

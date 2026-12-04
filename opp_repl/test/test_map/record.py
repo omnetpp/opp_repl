@@ -72,6 +72,18 @@ def read_instantiated_ned_types(stdout):
     """Returns the sorted NED types that ``--print-instantiated-ned-types=true`` printed."""
     return sorted({line[len(_NED_TYPE_PREFIX):].strip() for line in stdout.splitlines() if line.startswith(_NED_TYPE_PREFIX)})
 
+def read_unsupported(output):
+    """
+    Returns the reason of the first ``#UNSUPPORTED`` line in the output of a test program, an empty string for
+    such a line without a reason, or None for an output without such a line. A test program prints
+    ``#UNSUPPORTED: <reason>`` when it decides the result of its test without a simulation, for example a
+    packetdrill script that needs a feature that the simulation model does not have. The line has the form of
+    the ``#SKIPPED`` line of opp_test, but opp_test does not know the word, so the result of the test does not
+    change (see :py:func:`opp_repl.test.test_map.writer.is_unsupported`).
+    """
+    match = re.search(r"^#UNSUPPORTED:? *(.*?)\s*$", output, re.MULTILINE)
+    return match.group(1) if match else None
+
 def read_end_of_run(stdout):
     """
     Returns the end of a run from its Cmdenv output: the text of the last ``<!>`` line that gives an

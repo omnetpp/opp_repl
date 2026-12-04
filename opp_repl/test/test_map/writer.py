@@ -60,6 +60,16 @@ def read_test_map_records(records_folders):
             records[record["id"]] = record
     return [records[run_id] for run_id in sorted(records)]
 
+def is_unsupported(record):
+    """
+    True if the test program of the run decided the result of its test without a simulation: its output has
+    the line ``#UNSUPPORTED: <reason>`` (the field ``unsupported``, see
+    :py:func:`opp_repl.test.test_map.record.read_unsupported`) and the run wrote no profile. Such a run reads no
+    code of the project, so its record is complete without a profile. A run with the line and a profile
+    started a simulation, so the line is wrong, and the run is not unsupported.
+    """
+    return record.get("unsupported") is not None and not record["profile"]
+
 def is_normal_end(record):
     """
     True if the run ended normally and its record is complete: a profile, a section chain, the NED
@@ -79,7 +89,12 @@ def is_normal_end(record):
     crash writes no profile. A lookup of a name that failed (a NED type, a class, a parameter) is not
     in a record, also in a run with exit code 0; check V4 of the full runs finds a test that a
     selection misses because of it.
+
+    An unsupported run (:py:func:`is_unsupported`) ends normally without a profile: its test program
+    started no simulation, so the run reads no code of the project.
     """
+    if is_unsupported(record):
+        return True
     text = (record.get("end") or {}).get("text") or ""
     ned_types = record.get("ned_types") is not None or (record.get("own_program", False) and record["exit_code"] == 0)
     return bool(record["profile"]) and record["sections"] is not None and ned_types \
@@ -322,8 +337,8 @@ def read_test_map_runs(map_folder, build_tables):
         run = runs[run_id]
         record = {name: run[name] for name in ("key", "kind", "working_directory", "ini_file", "config", "run_number", "sim_time_limit", "exit_code", "end", "sections")}
         record.update(id=run_id, commit=run.get("commit") or header.get("commit"), elapsed_wall_time=run.get("elapsed"),
-                      # is_normal_end() of the record gives the value of the map
-                      profile=run["normal_end"], functions=sorted(data[run_id]["functions"]), files=sorted(data[run_id]["files"]),
+                      # is_normal_end() of the record gives the value of the map; an unsupported run has no profile
+                      profile=run["normal_end"] and run.get("unsupported") is None, unsupported=run.get("unsupported"), functions=sorted(data[run_id]["functions"]), files=sorted(data[run_id]["files"]),
                       ned_types=None if run.get("own_program") else sorted(data[run_id]["ned_types"]), includes=sorted(data[run_id]["includes"]),
                       own_program=run.get("own_program", False))
         if run["kind"] == "fingerprint":
@@ -516,6 +531,9 @@ def write_test_map(records, build_tables, root_folder, output_folder, header=Non
         if record.get("own_program"):
             # rule N6 of the selection: the run has no NED types (map version 4)
             runs[record["id"]]["own_program"] = True
+        if is_unsupported(record):
+            # the test program started no simulation, so rule N6 does not select the run
+            runs[record["id"]]["unsupported"] = record["unsupported"]
         if record["kind"] == "fingerprint":
             for ingredients in record["ingredients"] if "ingredients" in record else get_fingerprint_ingredients(record["args"]):
                 tests["fingerprint"][record["key"] + ":" + ingredients] = [record["id"]]
@@ -604,7 +622,8 @@ def _get_entries_of_functions(build_tables):
 def _get_run_data(record, tracked_files, build_tables, old_entries):
     # the data of a run that check V5 compares: the function bodies of the old function table that
     # it ran (and the names that the old table does not have), the files as the map holds them, the
-    # NED types of the NED type table, the section chain, the includes and the end
+    # NED types of the NED type table, the section chain, the includes, the end and the reason of an
+    # unsupported run
     new_names = {name for name, _, _, _ in build_tables["functions"]}
     functions = set()
     unknown = set()
@@ -616,7 +635,8 @@ def _get_run_data(record, tracked_files, build_tables, old_entries):
     files = {(kind, path) for kind, path in _get_record_files(record) if kind in ("listed", "lookup") or (kind and path in tracked_files)}
     ned_types = {qname for qname in get_ned_type_closure(record["ned_types"] or [], build_tables["ned_types"]) if qname in build_tables["ned_types"]}
     return {"functions": functions, "functions that the old map does not have": unknown, "files": files, "NED types": ned_types,
-            "sections": record["sections"], "includes": set(record.get("includes") or []), "end": (record["exit_code"], record["end"])}
+            "sections": record["sections"], "includes": set(record.get("includes") or []), "end": (record["exit_code"], record["end"]),
+            "unsupported": record.get("unsupported") if is_unsupported(record) else None}
 
 def _compare_run_data(new, old):
     # the differences of two results of _get_run_data, as text
