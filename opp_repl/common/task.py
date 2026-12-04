@@ -711,7 +711,7 @@ class ErroneousTask(Task):
 def get_group_split(tasks, get_group, split_count, split_index, split_used=None, total_weight=None):
     """
     Returns the tasks of the split *split_index* of *split_count* when the tasks of a group must go into the same split,
-    for example the chart tests of a folder, which read the same simulations; *get_group* gives the group of a task, a
+    for example the chart tests of an ``.anf`` file, which read the same simulations; *get_group* gives the group of a task, a
     string. When each task has a ``split_weight`` (seconds) and *total_weight* is known, the groups go into the splits by
     time (:py:func:`get_split_plan`, with *split_used* as the number of used splits); the tasks of a group have the time of
     their shared work, so a group weighs as its heaviest task. Else every *split_count*-th group in the order of the group

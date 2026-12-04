@@ -241,7 +241,7 @@ def read_test_map_members(records_folders):
     """
     Returns the members of the tests of the kinds whose test is not one run, from the files
     ``<kind>-tests.json`` of the records folders: ``{kind: {test key: [run keys]}}``. A chart test
-    reads the results of the simulations of the folder of its ``.anf`` file.
+    reads the results of the simulations that the inputs of its ``.anf`` file name.
     """
     members = collections.defaultdict(dict)
     for records_folder in records_folders:

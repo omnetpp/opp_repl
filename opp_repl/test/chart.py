@@ -131,7 +131,7 @@ class ChartTestTaskResult(TestTaskResult):
         return new_result
 
 class ChartTestTask(TestTask):
-    def __init__(self, analysis_file_name, id, chart_name, simulation_project=None, baseline_simulation_project=None, simulation_folders=None, name="chart test", task_result_class=ChartTestTaskResult, **kwargs):
+    def __init__(self, analysis_file_name, id, chart_name, simulation_project=None, baseline_simulation_project=None, simulation_inputs=None, name="chart test", task_result_class=ChartTestTaskResult, **kwargs):
         super().__init__(name=name, task_result_class=task_result_class, **kwargs)
         self.locals = locals()
         self.locals.pop("self")
@@ -141,7 +141,7 @@ class ChartTestTask(TestTask):
         self.chart_name = chart_name
         self.simulation_project = simulation_project
         self.baseline_simulation_project = baseline_simulation_project
-        self.simulation_folders = simulation_folders
+        self.simulation_inputs = simulation_inputs
 
     def get_parameters_string(self, **kwargs):
         return self.analysis_file_name + ": " + self.chart_name
@@ -154,12 +154,16 @@ class ChartTestTask(TestTask):
         """The folder of the ``.anf`` file of the chart, relative to the project root."""
         return os.path.dirname(self.analysis_file_name) or "."
 
-    def get_simulation_folders(self):
-        """The folders of the simulations that the chart reads, relative to the project root (see :py:func:`get_analysis_simulation_folders`)."""
-        if self.simulation_folders is None:
+    def get_simulation_inputs(self):
+        """The folders and the result file names of the simulations that the chart reads (see :py:func:`get_analysis_simulation_inputs`)."""
+        if self.simulation_inputs is None:
             analysis = omnetpp.scave.analysis.load_anf_file(self.simulation_project.get_full_path(self.analysis_file_name))
-            self.simulation_folders = get_analysis_simulation_folders(self.analysis_file_name, analysis.inputs)
-        return self.simulation_folders
+            self.simulation_inputs = get_analysis_simulation_inputs(self.analysis_file_name, analysis.inputs)
+        return self.simulation_inputs
+
+    def get_simulation_folders(self):
+        """The folders of the simulations that the chart reads, relative to the project root."""
+        return list(dict.fromkeys(folder for folder, _ in self.get_simulation_inputs()))
 
     def run_protected(self, keep_charts=True, output_stream=sys.stdout, **kwargs):
         baseline_project = self.baseline_simulation_project or self.simulation_project
@@ -216,15 +220,15 @@ class MultipleChartTestTasks(MultipleTestTasks):
 
     def run(self, split_count=None, split_index=None, split_used=None, **kwargs):
         # The split of MultipleTasks.run takes single chart tests and leaves the simulations, so each split would run all
-        # simulations. The chart tests of a folder read the same simulations: a split here takes the chart tests of whole
-        # folders (get_group_split) and runs only the simulations that they read. A chart test that also reads the
-        # simulations of another folder (an input such as ../eager/results/Eager-#0.vec) runs them in its split too.
+        # simulations. The chart tests of an .anf file read the same simulations, the ones that its inputs name: a split
+        # here takes the chart tests of whole .anf files (get_group_split) and runs only the simulations that they read.
+        # Two .anf files that read the same simulations can go into two splits, and then both run them.
         if split_count is None:
             return super().run(**kwargs)
         if split_index is None or not 0 <= split_index < split_count:
             raise ValueError(f"split_index must be between 0 and {split_count - 1}, but it is {split_index}")
         all_tasks, all_simulation_tasks = self.tasks, self.multiple_simulation_tasks.tasks
-        self.tasks = get_group_split(all_tasks, lambda chart_test_task: chart_test_task.get_simulation_folder(), split_count, split_index,
+        self.tasks = get_group_split(all_tasks, lambda chart_test_task: chart_test_task.analysis_file_name, split_count, split_index,
                                      split_used, getattr(self, "split_total_weight", None))
         self.multiple_simulation_tasks.tasks = [simulation_task for simulation_task in all_simulation_tasks
                                                 if any(is_chart_simulation(chart_test_task, simulation_task) for chart_test_task in self.tasks)]
@@ -263,46 +267,57 @@ def get_chart_test_tasks(simulation_project=None, baseline_simulation_project=No
         charts = [chart for chart in analysis.collect_charts() if matches_filter(chart.name, chart_filter, exclude_chart_filter, False)]
         if not charts:
             continue
-        simulation_folders = get_analysis_simulation_folders(analysis_file_name, analysis.inputs)
-        analysis_simulation_tasks = get_analysis_simulation_tasks(simulation_project, simulation_folders, **kwargs)
+        simulation_inputs = get_analysis_simulation_inputs(analysis_file_name, analysis.inputs)
+        analysis_simulation_tasks = get_analysis_simulation_tasks(simulation_project, simulation_inputs, **kwargs)
         if not analysis_simulation_tasks:
             continue
         if run_simulations:
             add_simulation_tasks(simulation_tasks, analysis_simulation_tasks)
         for chart in charts:
             test_tasks.append(ChartTestTask(simulation_project=simulation_project, baseline_simulation_project=baseline_simulation_project, analysis_file_name=analysis_file_name, id=chart.id, chart_name=chart.name,
-                                            simulation_folders=simulation_folders))
+                                            simulation_inputs=simulation_inputs))
     return MultipleChartTestTasks(tasks=test_tasks, multiple_simulation_tasks=MultipleSimulationTasks(tasks=simulation_tasks, simulation_project=simulation_project, **kwargs), **dict(kwargs, scheduler="process"))
 get_chart_test_tasks.__signature__ = combine_signatures(get_chart_test_tasks, get_simulation_tasks)
 
-def get_analysis_simulation_folders(analysis_file_name, inputs):
+def get_analysis_simulation_inputs(analysis_file_name, inputs):
     """
-    The folders of the simulations that the charts of an ``.anf`` file read, relative to the project root: the folder
-    of the file, and the folder of each input pattern up to its ``results`` part. For example, the input
-    ``../eager/results/Eager-#0.vec`` of ``showcases/tsn/gatescheduling/sat/SatShowcase.anf`` gives the folder
-    ``showcases/tsn/gatescheduling/eager``. A part with a wildcard also ends the folder. An input that starts with
-    ``/`` names a workspace project, and an input outside the project root, give no folder.
+    The simulations that the charts of an ``.anf`` file read, as a list of ``(folder, name pattern)``, one for each
+    input pattern: the folder of the pattern up to its ``results`` part, relative to the project root, and the file
+    name pattern of the result files, or None for any name. For example, the input ``../eager/results/Eager-#0.vec`` of
+    ``showcases/tsn/gatescheduling/sat/SatShowcase.anf`` gives ``("showcases/tsn/gatescheduling/eager",
+    "Eager-#0.vec")``, and ``results/TxPower*.sca`` of ``showcases/wireless/fragmentation/Fragmentation.anf`` gives
+    the runs of the configs whose names start with ``TxPower`` (see :py:func:`is_chart_simulation`). A part with a
+    wildcard also ends the folder, and then any name counts. An input that starts with ``/`` names a workspace project,
+    and an input outside the project root, give nothing; a file without inputs reads all simulations of its folder.
     """
     analysis_folder = os.path.dirname(analysis_file_name) or "."
-    folders = [analysis_folder]
+    simulation_inputs = []
     for pattern in inputs:
         if pattern.startswith("/"):
             continue
         parts = []
+        names = os.path.basename(pattern)
         for part in os.path.normpath(os.path.join(analysis_folder, os.path.dirname(pattern))).split("/"):
             if part == "results" or any(character in part for character in "*?["):
+                if part != "results":
+                    names = None
                 break
             parts.append(part)
         folder = "/".join(parts) or "."
-        if folder != ".." and not folder.startswith("../") and folder not in folders:
-            folders.append(folder)
-    return folders
+        if folder != ".." and not folder.startswith("../") and (folder, names) not in simulation_inputs:
+            simulation_inputs.append((folder, names))
+    return simulation_inputs or [(analysis_folder, None)]
 
-def get_analysis_simulation_tasks(simulation_project, simulation_folders, **kwargs):
-    """The simulation tasks in the *simulation_folders* of an ``.anf`` file (see :py:func:`get_analysis_simulation_folders`)."""
+def get_analysis_simulation_folders(analysis_file_name, inputs):
+    """The folders of the simulations that the charts of an ``.anf`` file read (see :py:func:`get_analysis_simulation_inputs`)."""
+    return list(dict.fromkeys(folder for folder, _ in get_analysis_simulation_inputs(analysis_file_name, inputs)))
+
+def get_analysis_simulation_tasks(simulation_project, simulation_inputs, **kwargs):
+    """The simulation tasks that the *simulation_inputs* of an ``.anf`` file name (see :py:func:`get_analysis_simulation_inputs`)."""
     simulation_tasks = []
-    for folder in simulation_folders:
-        add_simulation_tasks(simulation_tasks, get_simulation_tasks(simulation_project=simulation_project, working_directory_filter=folder, sim_time_limit=get_chart_test_sim_time_limit, **kwargs).tasks)
+    for folder in dict.fromkeys(folder for folder, _ in simulation_inputs):
+        add_simulation_tasks(simulation_tasks, [simulation_task for simulation_task in get_simulation_tasks(simulation_project=simulation_project, working_directory_filter=folder, sim_time_limit=get_chart_test_sim_time_limit, **kwargs).tasks
+                                                if reads_simulation(simulation_inputs, simulation_task)])
     return simulation_tasks
 
 def add_simulation_tasks(simulation_tasks, new_simulation_tasks):
@@ -311,10 +326,55 @@ def add_simulation_tasks(simulation_tasks, new_simulation_tasks):
         if not any(element.simulation_config == simulation_task.simulation_config and element.run_number == simulation_task.run_number for element in simulation_tasks):
             simulation_tasks.append(simulation_task)
 
+_custom_result_names = {}
+
+def has_custom_result_names(simulation_config):
+    """
+    True if the ini file of the simulation config can give its result files other names than the default
+    ``<config>-<iteration variables>#<repetition>``: it or an ini file that it includes sets ``output-scalar-file``,
+    ``output-vector-file`` or ``result-dir``, or an include names a file that does not exist.
+    """
+    simulation_project = getattr(simulation_config, "simulation_project", None)
+    if simulation_project is None:
+        return False
+    return _has_custom_result_names(simulation_project.get_full_path(os.path.join(simulation_config.working_directory, simulation_config.ini_file)), set())
+
+def _has_custom_result_names(path, visited):
+    path = os.path.normpath(path)
+    if path not in _custom_result_names:
+        if path in visited:
+            return False
+        visited.add(path)
+        if not os.path.isfile(path):
+            return True
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        # an include is relative to the folder of the ini file that names it
+        _custom_result_names[path] = re.search(r"^\s*(output-scalar-file|output-vector-file|result-dir)\s*=", text, re.M) is not None or \
+            any(_has_custom_result_names(os.path.join(os.path.dirname(path), included), visited) for included in re.findall(r"^\s*include\s+(\S+)", text, re.M))
+    return _custom_result_names[path]
+
+def reads_simulation(simulation_inputs, simulation_task):
+    """
+    True if one of the *simulation_inputs* (see :py:func:`get_analysis_simulation_inputs`) reads the results of the
+    simulation: the simulation is in its folder or below, and the default name of its result files, which starts with
+    ``<config>-``, can match its name pattern. A config whose ini file can change the names counts for any pattern.
+    """
+    simulation_config = simulation_task.simulation_config
+    working_directory = simulation_config.working_directory
+    for folder, names in simulation_inputs:
+        if folder == "." or working_directory == folder or working_directory.startswith(folder + "/"):
+            if names is None or has_custom_result_names(simulation_config):
+                return True
+            # the part of the pattern before its first wildcard and the start of the result file name must agree
+            prefix, start = re.split(r"[*?\[]", names)[0], simulation_config.config + "-"
+            if prefix.startswith(start) or start.startswith(prefix):
+                return True
+    return False
+
 def is_chart_simulation(chart_test_task, simulation_task):
-    """True if the chart test reads the results of the simulation: a simulation in a folder of :py:meth:`ChartTestTask.get_simulation_folders` or below."""
-    working_directory = simulation_task.simulation_config.working_directory
-    return any(folder == "." or working_directory == folder or working_directory.startswith(folder + "/") for folder in chart_test_task.get_simulation_folders())
+    """True if the chart test reads the results of the simulation (see :py:func:`reads_simulation`)."""
+    return reads_simulation(chart_test_task.get_simulation_inputs(), simulation_task)
 
 def select_chart_simulation_tasks(multiple_chart_test_tasks):
     """Keeps only the simulations that the chart tests of *multiple_chart_test_tasks* read, after a selection of the chart tests."""
@@ -460,7 +520,7 @@ def get_update_chart_tasks(simulation_project=None, run_simulations=True, filter
         analysis = omnetpp.scave.analysis.load_anf_file(simulation_project.get_full_path(analysis_file_name))
         charts = [chart for chart in analysis.collect_charts() if matches_filter(chart.name, chart_filter, exclude_chart_filter, False)]
         if charts and run_simulations:
-            add_simulation_tasks(simulation_tasks, get_analysis_simulation_tasks(simulation_project, get_analysis_simulation_folders(analysis_file_name, analysis.inputs), **kwargs))
+            add_simulation_tasks(simulation_tasks, get_analysis_simulation_tasks(simulation_project, get_analysis_simulation_inputs(analysis_file_name, analysis.inputs), **kwargs))
         for chart in charts:
             update_tasks.append(ChartUpdateTask(simulation_project=simulation_project, analysis_file_name=analysis_file_name, id=chart.id, chart_name=chart.name, task_result_class=UpdateTaskResult))
     return MultipleChartUpdateTasks(tasks=update_tasks, multiple_simulation_tasks=MultipleSimulationTasks(tasks=simulation_tasks, simulation_project=simulation_project, **kwargs), **dict(kwargs, scheduler="process"))

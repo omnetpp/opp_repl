@@ -59,8 +59,8 @@ MAX_REASONS = 5
 # run used, selects all of them. The validation tests run with the runner of the project, so the
 # same v1 rule applies to them, and rule H2 for the Python code of the project.
 KIND_LEVEL_KINDS = {"feature", "validation"}
-# The kinds whose tests share runs: the ingredients of a fingerprint run, and the chart tests of a folder, which read the
-# same simulations. The weight of a split counts such runs once, and the chart tests of a folder go into one split.
+# The kinds whose tests share runs: the ingredients of a fingerprint run, and the chart tests of an .anf file, which read
+# the same simulations. The weight of a split counts such runs once, and the chart tests of an .anf file go into one split.
 SHARED_RUN_KINDS = {"fingerprint", "chart"}
 FEATURE_INPUT_CLASSES = {"build", "cpp", "msg", "ned", "ini"}
 

@@ -1558,6 +1558,19 @@ from a `pip install` of git, as in CI. The results:
     The collection of the simulations, the split, the selection and the members in the map use all
     these folders, and so does the chart update. On the INET tree: 2 of 330 chart tests read 2 folders,
     and the 6 splits run 13820 simulations of 13819 (the eager run twice).
+  - [x] The chart tests of an `.anf` file, not of a folder (2026-12-04, from step 6 of the INET plan
+    `plan/pending/test-run-outliers.md`). Facts: the longest chart split of a group (12.3 min in
+    release mode) held `fragmentation`, whose 6 charts in one `.anf` file read 4 separate parameter
+    studies and 4 base configs (2245 s of 210 runs on the CI runner). An input such as
+    `results/TxPower*.sca` names the configs of its runs, because a result file has the default name
+    `<config>-<iteration variables>#<repetition>`. The change: an input gives a folder and a file name
+    pattern (`get_analysis_simulation_inputs`); a run is read if it is in the folder and its config can
+    match the pattern (`reads_simulation`), unless its ini file or an ini file that it includes sets
+    `output-scalar-file`, `output-vector-file` or `result-dir`. The split groups the chart tests by
+    their `.anf` file. With INET divided into one `.anf` file for each study of `fragmentation`, and
+    the map of 4264b27f66: the 5 files read 4, 52, 30, 40 and 84 runs; 6 splits get [110, 105, 81, 81,
+    81, 81] instead of [190, 105, 65, 59, 59, 59] min; 3 runs of `sensornetwork` (BMac, LMac, XMac)
+    that no input names no longer run.
 - [ ] opp_ci: a selection option for branch runs.
 - [ ] Later: TR-CI-EVERY-COMMIT, with the selection of each commit of a pull request (15.3).
 
