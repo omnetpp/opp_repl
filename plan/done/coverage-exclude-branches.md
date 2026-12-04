@@ -58,4 +58,8 @@ with clang 21 on a small program), so only the source text can find them.
    worktree gives 61.29 % on the 2026-11-30 lcov file (the sources of the
    newer master move some lines). `check-commits.sh` and
    `check-classification.sh` pass; the 278 opp_repl self tests pass.
-4. [ ] Land: push opp_repl `main` and `github_ci`, land the INET change.
+4. [x] Land: opp_repl 19057db and 6444999 pushed to `main` and `github_ci`
+   on 2026-12-04. INET pull request #1578 passed its checks, went into the
+   merge queue at 13:02 UTC and landed at 13:27 UTC as 7051ad614b; all runs
+   of its merge group passed. The first report with the filter is the weekly
+   run of 2026-12-06.
