@@ -10,7 +10,7 @@ import sys
 
 __sphinx_mock__ = True # ignore this module in documentation
 
-_TABLE_FILES = {"runs.json", "tests.json", "header.json", "emitter-sets.json"}
+_TABLE_FILES = {"runs.json", "tests.json", "header.json", "emitter-sets.json", "release-only.json"}
 
 def read_test_map_file(map_folder, path):
     """Returns the content of the map file of *path* (a source file), or None if the map has none."""
@@ -77,7 +77,8 @@ def show_test_map(map_folder, path=None, line=None, list_tests=False, test_filte
         print(f"{len(run_ids)} runs match {test_filter!r}", file=output_stream)
         for folder, _, file_names in sorted(os.walk(map_folder)):
             for file_name in sorted(file_names):
-                if file_name == "index.json" or (folder == map_folder and file_name in _TABLE_FILES):
+                # the map file of a project file ends with .json; build-tables.json.gz is gzip data
+                if file_name == "index.json" or not file_name.endswith(".json") or (folder == map_folder and file_name in _TABLE_FILES):
                     continue
                 with open(os.path.join(folder, file_name)) as f:
                     obj = json.load(f)
