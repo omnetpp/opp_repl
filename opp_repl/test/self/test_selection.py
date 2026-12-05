@@ -309,6 +309,34 @@ class SelectionTestCase(unittest.TestCase):
             runs, selection = self.select({"src/a.cc": text})
             self.assertEqual([reason.rule for reason in selection.everything], ["R6"], text)
 
+    def test_an_include_of_a_system_header_that_the_file_includes_already_selects_nothing(self):
+        # rule R6 v4: a.cc includes <limits> and /usr/include/stdlib.h already, but <stdlib.h> resolves to the stdlib.h of
+        # libstdc++, which a.cc does not include; <vector> has no name in the table; <sub/c.h> is a project header
+        add = lambda text, line: text.replace("#include \"a.h\"\n", "#include \"a.h\"\n" + line + "\n")
+        everything = lambda selection: [reason.rule for reason in selection.everything]
+        # a map without the table: R6, as before
+        runs, selection = self.select({"src/a.cc": add(SOURCES["src/a.cc"], "#include <limits>")})
+        self.assertEqual(everything(selection), ["R6"])
+        table = {"headers": ["/usr/include/c++/15/limits", "/usr/include/c++/15/stdlib.h", "/usr/include/stdlib.h"],
+                 "units": {"src/a.cc": format(0b101, "x"), "src/b.cc": "2"},
+                 "names": {"src": {"limits": 0, "stdlib.h": 1, "sub/c.h": "src/sub/c.h"}}}
+        for path, content in {"system-includes.json": table, "src/sub/c.h.json": {"functions": [], "included_by": ["src/a.cc"]}}.items():
+            os.makedirs(os.path.dirname(os.path.join(self.map_folder, path)), exist_ok=True)
+            with open(os.path.join(self.map_folder, path), "w") as f:
+                json.dump(content, f)
+        self.test_map = TestMap(self.map_folder)
+        for line in ("#include <limits>", "#include <sub/c.h>"):
+            runs, selection = self.select({"src/a.cc": add(SOURCES["src/a.cc"], line)})
+            self.assertEqual((runs, selection.everything), (set(), []), line)
+        for line in ("#include <stdlib.h>", "#include <vector>", "#include <sub/d.h>"):
+            runs, selection = self.select({"src/a.cc": add(SOURCES["src/a.cc"], line)})
+            self.assertEqual(everything(selection), ["R6"], line)
+        # b.cc includes only the stdlib.h of libstdc++
+        runs, selection = self.select({"src/a.cc": SOURCES["src/a.cc"], "src/b.cc": add(SOURCES["src/b.cc"], "#include <limits>")})
+        self.assertEqual(everything(selection), ["R6"])
+        runs, selection = self.select({"src/b.cc": add(SOURCES["src/b.cc"], "#include <stdlib.h>")})
+        self.assertEqual((runs, selection.everything), (set(), []))
+
     def test_the_names_of_constants(self):
         tokens = lambda text: [token for line in tokenize_cpp_lines(text) for token in line if token != " "]
         for text, name in (("static constexpr int X = 1;", "X"), ("constexpr double Y{2.5};", "Y"), ("const int Z = -3;", "Z"),

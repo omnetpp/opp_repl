@@ -79,9 +79,13 @@ include guard makes the new line empty.
   Done: the writer writes the file only if the build tables have the table, with `indent=1`, so that
   each header, unit and name is on its own line of a git diff. `show.py` now takes its list of
   tables from `TEST_MAP_TOP_LEVEL_FILES`.
-- [ ] **3. Selection.** R6 v4 in `_is_included_already()` with `TestMap.get_system_includes()`. Self
+- [x] **3. Selection.** R6 v4 in `_is_included_already()` with `TestMap.get_system_includes()`. Self
   tests: an included header gives no R6; a shadowed name gives R6; a map without the table gives R6;
   a project header through `<...>`.
+  Done: `TestMap.get_system_includes()` and `TestMap.is_included_by()`; `_is_included_already()`
+  gives `#include <name>` (more than 4 tokens, `<` first and `>` last) to the table. The test covers
+  `<limits>` that a.cc includes, `<stdlib.h>` that resolves to the libstdc++ header that only b.cc
+  includes, `<vector>` without a name, `<sub/c.h>` of the project, and a map without the table.
 - [ ] **4. Check in INET.** A release build at the map commit 50d7d3655e. Make the table from that
   build, put it into the statistical map of CI, and select for an added `#include <...>` that the
   file includes already and for one that it does not. Measure the time of the pass and the size of

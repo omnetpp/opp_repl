@@ -407,6 +407,7 @@ class TestMap:
         self._files = {}
         self._emitter_sets = None
         self._release_only = None
+        self._system_includes = None
         self._all_files = None
         self._ned_types = None
 
@@ -441,6 +442,30 @@ class TestMap:
         for run_id in run_set:
             bits |= 1 << self.run_index[run_id]
         return bits
+
+    def get_system_includes(self):
+        """Returns the system include table of the map (``system-includes.json``), or None for a map without it."""
+        if self._system_includes is None:
+            self._system_includes = self._read_json("system-includes.json") if os.path.isfile(os.path.join(self.folder, "system-includes.json")) else False
+        return self._system_includes or None
+
+    def is_included_by(self, translation_unit, name):
+        """
+        Returns True if ``#include <name>`` in *translation_unit* resolves to a header that the translation unit
+        includes already, by the system include table (rule R6 v4), and False if the map does not show it.
+        """
+        table = self.get_system_includes()
+        if table is None:
+            return False
+        names = next((names for folder, names in table["names"].items() if translation_unit.startswith(os.path.join(folder, ""))), {})
+        header = names.get(name)
+        if header is None:
+            return False
+        if isinstance(header, str):
+            # a project header, through a search folder of the project (-I.)
+            return translation_unit in (self.get(header) or {}).get("included_by", [])
+        bits = table["units"].get(translation_unit)
+        return bits is not None and bool(int(bits, 16) >> header & 1)
 
     def get_release_only_blocks(self):
         """
@@ -925,8 +950,11 @@ def _get_constant_name(tokens):
     return None
 
 def _is_included_already(test_map, path, tokens):
-    # an #include "name" of a header that the map shows in the translation unit already: the first map path
-    # that ends with the name, from the folder of the file up to the root (rule R6 v3)
+    # an #include of a header that the map shows in the translation unit already. #include <name>: the header of
+    # the name in the system include table (rule R6 v4). #include "name": the first map path that ends with the
+    # name, from the folder of the file up to the root (rule R6 v3)
+    if len(tokens) > 4 and tokens[2] == "<" and tokens[-1] == ">":
+        return test_map.is_included_by(path, "".join(tokens[3:-1]))
     if len(tokens) != 3 or not tokens[2].startswith('"'):
         return False
     name = tokens[2][1:-1]
@@ -941,11 +969,11 @@ def _is_included_already(test_map, path, tokens):
 
 def _select_items_outside_the_bodies(selection, change, path, start, count, new_start, new_count, functions, old_tokens, new_tokens):
     """
-    Rules R6 v2 and v3: a hunk of a source file outside the function bodies whose items, at both sides,
+    Rules R6 v2 to v4: a hunk of a source file outside the function bodies whose items, at both sides,
     cannot change the static initialization and change only the code of the file. These items are complete
     function definitions (v2), and (v3) a #define or an #undef that no #include follows, a constant (see
     _get_constant_name), and an added #include of a header that the translation unit includes already,
-    which its include guard makes empty. A function of side A in these items selects the tests that ran it
+    which its include guard makes empty; v4 adds #include <...>, with the system include table of the map. A function of side A in these items selects the tests that ran it
     (R2). A new function name, a macro or a constant can change the code of the file that uses its name,
     so it also selects the tests of the functions of side A that use the name. The assumption: a name
     reaches a function of the file only as a token of its body, not through a macro of a header. Returns
