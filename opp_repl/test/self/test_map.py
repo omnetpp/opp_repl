@@ -6,6 +6,7 @@ closure, the map writer, the queries, and the file trace library on a real proce
 """
 
 import os
+import shutil
 import subprocess
 import tempfile
 import types
@@ -157,6 +158,57 @@ class BuildTablesTestCase(unittest.TestCase):
     def test_dependency_file_paths_are_relative_to_the_cpp_folder(self):
         text = "../out/clang-coverage/src/inet/a/A.o: \\\n  inet/a/A.cc inet/a/A.h \\\n  /usr/include/stdio.h\ninet/a/A.h:\n"
         self.assertEqual(read_dependency_file(text, self.root, "src"), ("src/inet/a/A.cc", ["src/inet/a/A.h"]))
+
+    def test_dependency_options_are_removed(self):
+        self.assertEqual(remove_dependency_options(["-O0", "-MMD", "-MP", "-MF", ".d", "-MT", "x", "-MFy.d", "-I.", "-MD"]), ["-O0", "-I."])
+
+    def test_search_folders_of_the_compiler_output(self):
+        text = ('clang version 21\n#include "..." search starts here:\n /q\n#include <...> search starts here:\n /usr/include/python3.14\n .\n'
+                ' /usr/lib/gcc/x86_64-linux-gnu/15/../../../../include/c++/15\n /Library/Frameworks (framework directory)\nEnd of search list.\n')
+        self.assertEqual(read_include_search_folders(text), ["/usr/include/python3.14", ".", "/usr/lib/gcc/x86_64-linux-gnu/15/../../../../include/c++/15"])
+        self.assertEqual(read_include_search_folders("error\n"), [])
+
+    def test_files_of_a_make_rule(self):
+        self.assertEqual(read_make_rule_files("x: inet/a/A.cc \\\n  /usr/include/a\\ b.h /usr/include/c++/15/limits\n"),
+                         ["inet/a/A.cc", "/usr/include/a b.h", "/usr/include/c++/15/limits"])
+
+    def test_include_names_follow_the_search_order(self):
+        # first/stdlib.h hides second/stdlib.h, as the stdlib.h of libstdc++ hides the one of /usr/include
+        for path in ["first/stdlib.h", "second/stdlib.h", "second/limits", "second/sub/z.h"]:
+            os.makedirs(os.path.dirname(os.path.join(self.root, path)), exist_ok=True)
+            open(os.path.join(self.root, path), "w").close()
+        folders = [os.path.join(self.root, folder) for folder in ["first", "second", "second/sub"]]
+        files = [os.path.join(self.root, path) for path in ["second/stdlib.h", "second/limits", "second/sub/z.h"]]
+        names = {name: os.path.relpath(file, self.root) for name, file in get_include_names(files, folders).items()}
+        self.assertEqual(names, {"limits": "second/limits", "sub/z.h": "second/sub/z.h", "z.h": "second/sub/z.h"})
+        names = get_include_names(files + [os.path.join(self.root, "first/stdlib.h")], folders)
+        self.assertEqual(os.path.relpath(names["stdlib.h"], self.root), "first/stdlib.h")
+
+    def test_system_include_table_of_a_build(self):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        if not compiler:
+            self.skipTest("no C++ compiler")
+        # the system headers are outside the project
+        system = tempfile.TemporaryDirectory()
+        self.addCleanup(system.cleanup)
+        sys_folder = os.path.realpath(system.name)
+        files = {"src/inet/a/A.cc": '#include <x.h>\n#include "inet/a/A.h"\nint f() { return 1; }\n', "src/inet/a/A.h": "",
+                 "src/inet/b/B.cc": "#include <missing.h>\n", sys_folder + "/x.h": "#include <y.h>\n", sys_folder + "/y.h": "",
+                 "out/clang-coverage/src/.last-copts": f"-O0 -MMD -MP -MF .d -I. -isystem {sys_folder}"}
+        for path, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(self.root, path)), exist_ok=True)
+            with open(os.path.join(self.root, path), "w") as f:
+                f.write(text)
+        config = types.SimpleNamespace(cxx="ccache " + compiler, cxxflags="-std=c++17", configname="clang-coverage")
+        project = types.SimpleNamespace(cpp_folders=["src"], get_full_path=lambda path: os.path.join(self.root, path),
+                                        get_omnetpp_project=lambda: types.SimpleNamespace(get_makefile_inc_config=lambda mode: config))
+        with self.assertLogs("opp_repl.test.test_map.build", "WARNING"):
+            table = make_system_include_table(project, ["src/inet/a/A.cc", "src/inet/b/B.cc", "src/inet/b/B.c"], num_threads=2)
+        self.assertEqual(table["headers"], [sys_folder + "/x.h", sys_folder + "/y.h"])
+        # B.cc fails, and B.c is no C++ file
+        self.assertEqual(table["units"], {"src/inet/a/A.cc": "3"})
+        names = table["names"]["src"]
+        self.assertEqual((names["x.h"], names["y.h"], names["inet/a/A.h"]), (0, 1, "src/inet/a/A.h"))
 
 NED_XML = """<files>
 <ned-file filename="src/a/Host.ned">

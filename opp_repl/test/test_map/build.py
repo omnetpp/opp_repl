@@ -11,6 +11,9 @@ map:
   so the binary does not tell which translation units emit it;
 - the include table: for each translation unit, the project headers that it includes, from the
   ``.d`` files of the build;
+- the system include table: for each translation unit, all headers that it includes, also those
+  outside the project, and the header of each ``#include <name>``, from the preprocessor (``-M``
+  and ``-v``) with the options of the build. The ``.d`` files of ``-MMD`` do not list system headers;
 - the NED type table: for each NED type of the project's NED folders, its file and the types that
   it refers to by ``extends``, by ``like`` in its declaration, and by ``like`` in its submodules and
   connections, resolved with the rules of omnetpp (``opp_nedtool`` gives the syntax tree).
@@ -26,6 +29,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 import time
@@ -117,6 +121,128 @@ def read_dependency_file(text, root_folder, cpp_folder):
         elif translation_unit is not None:
             headers.append(path)
     return translation_unit, sorted(set(headers))
+
+_DEPENDENCY_OPTIONS = {"-M", "-MM", "-MD", "-MMD", "-MP", "-MG"}
+_DEPENDENCY_OPTIONS_WITH_ARGUMENT = ("-MF", "-MT", "-MQ")
+
+def remove_dependency_options(args):
+    """Returns the compiler arguments *args* without the options that write a dependency file (``-MMD -MP -MF x``, and others)."""
+    result = []
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in _DEPENDENCY_OPTIONS_WITH_ARGUMENT:
+            skip = True
+        elif arg not in _DEPENDENCY_OPTIONS and not arg.startswith(_DEPENDENCY_OPTIONS_WITH_ARGUMENT):
+            result.append(arg)
+    return result
+
+def read_include_search_folders(text):
+    """Returns the search folders of ``#include <...>``, in their order, from the output of the compiler with ``-v``."""
+    folders = None
+    for line in text.split("\n"):
+        if line.startswith("#include <...> search starts here:"):
+            folders = []
+        elif line.startswith("End of search list."):
+            break
+        elif folders is not None and line.startswith(" ") and not line.endswith("(framework directory)"):
+            folders.append(line.strip())
+    return folders or []
+
+def read_make_rule_files(text):
+    """Returns the files of the rule that the compiler writes with ``-M``, without its target: the source file, then its headers."""
+    text = text.replace("\\\n", " ").replace("\\ ", "\0")
+    _, _, dependencies = text.partition(": ")
+    return [dependency.replace("\0", " ") for dependency in dependencies.split()]
+
+def get_include_names(files, search_folders):
+    """
+    Returns ``{name: file}`` for each name of an ``#include <name>`` that resolves to one of *files*.
+    A file in a search folder has the name of its path relative to that folder. The name resolves to the
+    file of the first search folder that has a file of that name, as in the compiler: libstdc++, for
+    example, has a ``stdlib.h`` of its own before ``/usr/include/stdlib.h``. All paths are real paths.
+    """
+    names = {}
+    resolved = {}
+    for file in files:
+        for folder in search_folders:
+            prefix = os.path.join(folder, "")
+            if not file.startswith(prefix):
+                continue
+            name = file[len(prefix):]
+            if name not in resolved:
+                resolved[name] = next((os.path.realpath(os.path.join(f, name)) for f in search_folders if os.path.isfile(os.path.join(f, name))), None)
+            if resolved[name] == file:
+                names[name] = file
+    return names
+
+def make_system_include_table(simulation_project, translation_units, mode="coverage", num_threads=None):
+    """
+    Returns the system include table of the build of *simulation_project* in *mode*, or None if no
+    translation unit has an entry. Rule R6 v4 of the selection needs it: the ``.d`` files of ``-MMD`` do not
+    list the system headers. The compiler preprocesses each of the C++ *translation_units* with ``-M``,
+    with the options of the build (``CXX``, ``CXXFLAGS``, and ``COPTS`` from ``.last-copts`` of the
+    object folder), and gives the search folders of ``#include <...>`` with ``-v``.
+
+    Returns (dict):
+        ``{"headers", "units", "names"}``: ``headers`` lists the headers outside the project, ``units``
+        maps each translation unit to the bit set of its headers in ``headers`` (hex), and ``names`` maps
+        each C++ folder to ``{name: header}`` for each ``#include <name>`` that resolves to a header of a
+        translation unit (see :py:func:`get_include_names`): a project header is its path, another
+        header its index in ``headers``. A translation unit whose ``-M`` fails has no entry.
+    """
+    start_time = time.time()
+    config = simulation_project.get_omnetpp_project().get_makefile_inc_config(mode=mode)
+    compiler = shlex.split(config.cxx)
+    if compiler and os.path.basename(compiler[0]) == "ccache":
+        # ccache does not cache -M; the compiler runs anyway
+        compiler = compiler[1:]
+    root_folder = os.path.realpath(simulation_project.get_full_path("."))
+    root = os.path.join(root_folder, "")
+    unit_files = {}
+    folder_names = {}
+    failed = []
+    for cpp_folder, object_folder in get_object_folders(simulation_project, mode=mode):
+        copts_file = os.path.join(root_folder, object_folder, ".last-copts")
+        if not os.path.isfile(copts_file):
+            _logger.warning(f"The system include table has no entry for {cpp_folder}: the build wrote no {copts_file}")
+            continue
+        with open(copts_file) as f:
+            args = [*compiler, *shlex.split(config.cxxflags), *remove_dependency_options(shlex.split(f.read()))]
+        cwd = os.path.join(root_folder, cpp_folder)
+        result = subprocess.run([*args, "-E", "-x", "c++", os.devnull, "-o", os.devnull, "-v"], cwd=cwd, capture_output=True, text=True)
+        search_folders = [os.path.realpath(os.path.join(cwd, folder)) for folder in read_include_search_folders(result.stderr)]
+        if result.returncode != 0 or not search_folders:
+            _logger.warning(f"The system include table has no entry for {cpp_folder}: the compiler gave no search folders:\n{result.stderr[-2000:]}")
+            continue
+        units = [unit for unit in translation_units if unit.startswith(os.path.join(cpp_folder, "")) and os.path.splitext(unit)[1] in (".cc", ".cpp", ".cxx")]
+        def preprocess(unit):
+            result = subprocess.run([*args, "-M", "-MT", "x", os.path.relpath(unit, cpp_folder)], cwd=cwd, capture_output=True, text=True)
+            return unit, [os.path.realpath(os.path.join(cwd, file)) for file in read_make_rule_files(result.stdout)] if result.returncode == 0 else None
+        with concurrent.futures.ThreadPoolExecutor(num_threads or os.cpu_count()) as executor:
+            for unit, files in executor.map(preprocess, units):
+                if files is None:
+                    failed.append(unit)
+                else:
+                    unit_files[unit] = files
+        folder_names[cpp_folder] = get_include_names(sorted({file for unit in units for file in unit_files.get(unit, [])}), search_folders)
+    if failed:
+        _logger.warning(f"The system include table has no entry for {len(failed)} translation units whose preprocessing failed, for example {failed[0]}")
+    if not unit_files:
+        return None
+    headers = sorted({file for files in unit_files.values() for file in files if not file.startswith(root)})
+    index = {header: position for position, header in enumerate(headers)}
+    units = {}
+    for unit, files in sorted(unit_files.items()):
+        bits = 0
+        for file in files:
+            if file in index:
+                bits |= 1 << index[file]
+        units[unit] = format(bits, "x")
+    names = {cpp_folder: {name: index[file] if file in index else file[len(root):] for name, file in sorted(names.items())} for cpp_folder, names in folder_names.items()}
+    _logger.info(f"The system include table has {len(headers)} headers of {len(units)} translation units ({time.time() - start_time:.1f} s)")
+    return {"headers": headers, "units": units, "names": names}
 
 _NED_TYPE_TAGS = {"simple-module", "compound-module", "module-interface", "channel", "channel-interface"}
 
@@ -241,7 +367,8 @@ def make_test_map_build_tables(simulation_project, profile_file, mode="coverage"
         ``{"version", "functions", "emitters", "includes"}``: ``functions`` is the function table,
         ``emitters`` maps the index of a function in the table to its translation units if they are
         not only the source file of the function, ``includes`` maps each translation unit to its
-        project headers, ``ned_types`` is the NED type table, ``ned_unresolved`` lists the NED type
+        project headers, ``system_includes`` is the system include table or None (see
+        :py:func:`make_system_include_table`), ``ned_types`` is the NED type table, ``ned_unresolved`` lists the NED type
         references that did not resolve (for example the omnetpp types ``ned.*``), and ``ned_errors``
         holds the errors of ``opp_nedtool`` (a NED file with a syntax error is not in the table).
     """
@@ -295,10 +422,11 @@ def make_test_map_build_tables(simulation_project, profile_file, mode="coverage"
             if translation_unit:
                 includes[translation_unit] = headers
     _logger.info(f"The include table has {len(includes)} translation units ({time.time() - start_time:.1f} s)")
+    system_includes = make_system_include_table(simulation_project, sorted(includes), mode=mode, num_threads=num_threads)
     ned_types, ned_unresolved, ned_errors = make_ned_type_table(simulation_project)
     _logger.info(f"The NED type table has {len(ned_types)} types ({time.time() - start_time:.1f} s)")
     return {"version": TEST_MAP_BUILD_TABLES_VERSION, "functions": functions, "emitters": emitters, "includes": includes,
-            "ned_types": ned_types, "ned_unresolved": ned_unresolved, "ned_errors": ned_errors}
+            "system_includes": system_includes, "ned_types": ned_types, "ned_unresolved": ned_unresolved, "ned_errors": ned_errors}
 
 def write_test_map_build_tables(build_tables, file_name):
     """Writes the build tables as gzip-compressed JSON."""

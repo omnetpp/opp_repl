@@ -67,9 +67,14 @@ include guard makes the new line empty.
   (116 lines) are commands of their own. A copy without `bin/opp_select_tests` and with a new
   wrapper `opp_foo` fails both tests. opp_repl has no CI job for the self tests; they run with
   `opp_repl_self_test`.
-- [ ] **1. Build tables.** `make_system_include_table()` in `build.py`, called by
+- [x] **1. Build tables.** `make_system_include_table()` in `build.py`, called by
   `make_test_map_build_tables()`. Self tests with a fake tree: a header in two search folders, a name
   that a folder before them shadows, the `-M` text and the `-v` text.
+  Done: `remove_dependency_options()`, `read_include_search_folders()`, `read_make_rule_files()`,
+  `get_include_names()` and `make_system_include_table()`; the build tables have the key
+  `system_includes` (None without a table). The pass leaves out a leading `ccache` and the `.c`
+  files: the Makefile of INET has a rule only for `.cc`. One self test runs the real compiler
+  (`clang++` or `g++`) on a fake tree with an `-isystem` folder outside the project.
 - [ ] **2. Map.** `system-includes.json` in `write_test_map()`, and the list of the top-level files.
 - [ ] **3. Selection.** R6 v4 in `_is_included_already()` with `TestMap.get_system_includes()`. Self
   tests: an included header gives no R6; a shadowed name gives R6; a map without the table gives R6;
