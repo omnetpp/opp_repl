@@ -2068,11 +2068,11 @@ def get_test_selection_for_run(simulation_project, changes, test_map=None, ignor
 # The kinds of the map whose runs can stand for a simulation of opp_run_simulations, in this order. A chart test runs its
 # simulations with no extra argument. A statistical test adds only omnetpp options, and of these only the eventlog, which
 # it turns off, changes which code of the model runs. A fingerprint, smoke or sanitizer test turns off the statistics or
-# the result files, so the code of the result filters does not run (section 3 of plan/pending/simulation-selection.md).
+# the result files, so the code of the result filters does not run (doc/test_map.md, "Run simulations").
 SIMULATION_RUN_KINDS = ("chart", "statistical")
 
 def _get_simulation_argument_reason(simulation_task):
-    # the reason if an argument of the task makes its run unlike each run of the map (section 4.3 of the plan)
+    # the reason if an argument of the task makes its run unlike each run of the map (doc/test_map.md, "Run simulations")
     if simulation_task.get_cpu_time_limit():
         return "a CPU time limit (-T) can stop the run at a point that is not deterministic"
     if (simulation_task.user_interface or "Cmdenv") != "Cmdenv":

@@ -302,8 +302,8 @@ Options:
   `rev1..rev2`, `rev1...rev2` (from the merge base of the two), or the path of a
   patch file (applied to `HEAD` in a temporary index, so the working tree does
   not change). `rev2` can be `worktree`.
-- `--map FOLDER` (`--test-map FOLDER` for the commands that run tests) — the
-  folder of the map.
+- `--map FOLDER` (`--test-map FOLDER` for the commands that run tests and for
+  `opp_run_simulations`) — the folder of the map.
 - `--kind KIND` — only this kind of test; give it more than one time for more
   kinds.
 - `--summary` — only the numbers; `--json` — the selection as JSON.
@@ -343,6 +343,49 @@ The environment of a developer is usually not the environment of the map: other
 commits of omnetpp and opp_repl, or another compiler. Then the selection selects
 all tests; `--ignore-environment` gives a warning instead. The selection then
 assumes that the environment does not change which code the tests run.
+
+### Run simulations
+
+`opp_run_simulations` takes `--changes`, `--test-map` and `--ignore-environment`
+too. It runs only the simulations whose results the change can change. Use it
+to get the results of a change again, when the result files of the base are on
+disk.
+
+A chart or statistical run of the map stands for a simulation if it has the
+same key: the folder, the ini file, the config, the run number and the
+simulation time limit. The simulation runs if the selection selects that run.
+A fingerprint or smoke run does not stand for a simulation, because these tests
+turn off the statistics or the result files.
+
+These simulations always run:
+
+- A simulation that no chart or statistical run of the map has.
+- A simulation with `-T`, `-u Qtenv`, a debugger, the eventlog, PCAP, extra ini
+  entries, or the `append_args` or `prepend_args` of Python.
+- A simulation whose ini file turns on the eventlog, if the map has only a
+  statistical run for it. The statistical tests turn off the eventlog.
+
+Use the chart map. In INET at 50d7d3655e, a chart run had 4751 of 18695
+simulations (25 %), and a statistical run had 924 (5 %). Most of the other
+simulations are parameter studies in `examples/wireless` and `examples/ethernet`.
+
+```bash
+# INET: the chart map of CI for HEAD, with the login of gh
+GH_TOKEN=$(gh auth token) GITHUB_REPOSITORY=inet-framework/inet \
+  _scripts/github/get-test-map.sh chart-test-map.yml chart HEAD coverage/test-map/chart
+# the simulations whose results the working tree can change
+opp_run_simulations --changes worktree --test-map coverage/test-map/chart --ignore-environment
+# only the list, with the reason for each simulation
+opp_run_simulations --changes worktree --test-map coverage/test-map/chart --ignore-environment --dry-run -l DEBUG
+```
+
+Give the commit of the result files on disk as the base of `--changes`. A
+skipped simulation keeps the result files of an older run. opp_repl does not
+check that these files come from the base. The config discovery does not read
+the files that an ini file includes; it does not see a `record-eventlog` there.
+
+`run_simulations(changes=..., test_map=...)` does the same in Python, and
+`select_simulation_tasks()` filters a list of simulation tasks.
 
 ### In CI
 

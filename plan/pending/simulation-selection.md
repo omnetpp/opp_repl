@@ -148,7 +148,8 @@ kinds: `opp_update_test_map --kind statistical --kind chart`. The weekly map of
     selected weight and the total then give the number of used splits, as for the tests.
   - The ini parser of the config discovery does not follow `include` lines. A `record-eventlog` in
     an included file is not seen (section 5).
-  - A reason for a simulation without a map run has the rule `4.3`, after the section of this plan.
+  - A reason that always selects a simulation has the rule `4.3`, as the reasons of the test
+    selection that always select (section 4.3 of `test-selection.md`).
 - [x] **3. `run_simulations`.** The parameters of 4.4. Check from the command line in INET with the
   statistical map of CI:
   `opp_run_simulations --changes worktree --test-map coverage/test-map/map --ignore-environment`,
@@ -194,8 +195,15 @@ kinds: `opp_update_test_map --kind statistical --kind chart`. The weekly map of
 - [ ] **5. Documents.** A section in `doc/test_map.md`. The colleague message and the Claude doc
   "Test map commands of opp_repl" say that `opp_run_simulations` does not use the selection yet;
   change them.
-- [ ] **6. Optional: `opp_select_tests --kind simulation`.** It lists the selected simulations
+  Done in `doc/test_map.md`: the section "Run simulations", and `opp_run_simulations` at the
+  option `--test-map`. The comments of `select.py` name that section, not this plan. Open: the
+  Claude doc and the colleague message change after the push of this branch. The colleagues
+  install opp_repl from GitHub, and the function is not there before the push.
+- [x] **6. Optional: `opp_select_tests --kind simulation`.** It lists the selected simulations
   without a run.
+  Dropped: `opp_run_simulations --changes ... --dry-run -l DEBUG` gives the same list with the
+  reasons. Both need the config discovery, which builds the project, so the new kind saves
+  nothing.
 
 ## 7. Decisions
 
