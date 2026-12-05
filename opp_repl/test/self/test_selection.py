@@ -799,6 +799,82 @@ class SelectionTestCase(unittest.TestCase):
         runs, _ = self.select_runs({"src/a.cc": "#include <vector>\n" + SOURCES["src/a.cc"]})
         self.assertEqual(runs, {"r1": ["R6"], "r2": ["R6"], "r3": ["R6"]})
 
+    def simulation_task(self, config, ini_record_eventlog=False, **kwargs):
+        # a simulation of the ini file of the map, with the sim time limit 1s of the runs of the map in the ini file
+        from opp_repl.simulation.config import SimulationConfig
+        from opp_repl.simulation.task import SimulationTask
+        simulation_config = SimulationConfig(None, "examples", "omnetpp.ini", config, sim_time_limit="1s", record_eventlog=ini_record_eventlog)
+        return SimulationTask(simulation_config=simulation_config, run_number=0, **kwargs)
+
+    def set_run_keys(self, kind, elapsed=None):
+        # makes the runs of the map runs of another kind, with times
+        runs = {run_id: dict(run, key=run["key"].replace("fingerprint:", kind + ":"), kind=kind) for run_id, run in MAP_FILES["runs.json"].items()}
+        for run_id, time in (elapsed or {}).items():
+            runs[run_id]["elapsed"] = time
+        with open(os.path.join(self.map_folder, "runs.json"), "w") as f:
+            json.dump(runs, f)
+
+    def rules(self, reasons):
+        return [reason.rule if reason.rule != "4.3" else reason.detail for reason in reasons]
+
+    def test_a_simulation_has_the_reasons_of_the_run_with_its_key(self):
+        self.set_run_keys("statistical")
+        _, selection = self.select_runs({"src/a.cc": SOURCES["src/a.cc"].replace("return 1;", "return 5;")})
+        self.assertEqual(self.rules(get_simulation_reasons(self.simulation_task("One"), selection)), ["R2"])
+        self.assertEqual(get_simulation_reasons(self.simulation_task("Two"), selection), [])
+        # the run of Three did not end normally
+        self.assertEqual(self.rules(get_simulation_reasons(self.simulation_task("Three"), selection)), ["the run of the map did not end normally"])
+
+    def test_a_fingerprint_run_or_another_sim_time_limit_does_not_stand_for_a_simulation(self):
+        # decision D1: the fingerprint tests turn off the statistics
+        _, selection = self.select_runs({})
+        self.assertEqual(self.rules(get_simulation_reasons(self.simulation_task("Two"), selection)), ["no chart or statistical run of the map has the key of the simulation"])
+        self.assertEqual(get_simulation_reasons(self.simulation_task("Two"), selection, kinds=("fingerprint",)), [])
+        self.assertEqual(self.rules(get_simulation_reasons(self.simulation_task("Two", sim_time_limit="2s"), selection, kinds=("fingerprint",))),
+                         ["no fingerprint run of the map has the key of the simulation"])
+
+    def test_an_argument_unlike_the_runs_of_the_map_selects_the_simulation(self):
+        self.set_run_keys("chart")
+        _, selection = self.select_runs({})
+        self.assertEqual(get_simulation_reasons(self.simulation_task("Two"), selection), [])
+        for kwargs, detail in [({"cpu_time_limit": "5s"}, "a CPU time limit (-T) can stop the run at a point that is not deterministic"),
+                               ({"user_interface": "Qtenv"}, "the user interface Qtenv is interactive"),
+                               ({"break_at_event_number": 10}, "the run starts in a debugger"),
+                               ({"record_eventlog": True}, "the eventlog calls str() of the objects of the model, and the runs of the map do not record it"),
+                               ({"record_pcap": True}, "the PCAP recorder and the computed checksums run code that the runs of the map do not run"),
+                               ({"inifile_entries": ["**.x = 1"]}, "extra ini entries: **.x = 1")]:
+            self.assertEqual(self.rules(get_simulation_reasons(self.simulation_task("Two", **kwargs), selection)), [detail])
+        self.assertEqual(self.rules(get_simulation_reasons(self.simulation_task("Two"), selection, extra_args=True)), ["extra arguments of the command line"])
+
+    def test_an_eventlog_in_the_ini_file_needs_a_chart_run(self):
+        self.set_run_keys("statistical")
+        _, selection = self.select_runs({})
+        self.assertEqual(self.rules(get_simulation_reasons(self.simulation_task("Two", ini_record_eventlog=True), selection)),
+                         ["the ini file turns on the eventlog, which the statistical tests turn off, and no other run of the map has the key of the simulation"])
+        self.set_run_keys("chart")
+        _, selection = self.select_runs({})
+        self.assertEqual(get_simulation_reasons(self.simulation_task("Two", ini_record_eventlog=True), selection), [])
+
+    def test_select_simulation_tasks_keeps_the_selected_simulations_with_the_times_of_their_runs(self):
+        self.set_run_keys("statistical", elapsed={"r1": 3.0, "r2": 5.0})
+        _, selection = self.select_runs({"src/a.cc": SOURCES["src/a.cc"].replace("return 1;", "return 5;")})
+        tasks = [self.simulation_task(config) for config in ("One", "Two", "Three", "Four")]
+        multiple_simulation_tasks = types.SimpleNamespace(tasks=list(tasks))
+        select_simulation_tasks(multiple_simulation_tasks, selection)
+        # One: R2; Three: did not end normally; Four: not in the map
+        self.assertEqual([task.simulation_config.config for task in multiple_simulation_tasks.tasks], ["One", "Three", "Four"])
+        # Three and Four have no time: the median, 4 s
+        self.assertEqual([task.split_weight for task in tasks], [3.0, 5.0, 4.0, 4.0])
+        self.assertEqual(multiple_simulation_tasks.split_total_weight, 16.0)
+
+    def test_the_config_discovery_reads_the_eventlog_of_the_ini_file(self):
+        from opp_repl.simulation.project import SimulationProject
+        write_files(self.root, {"examples/eventlog.ini": "[General]\nnetwork = N\nrecord-eventlog = true\n[Config A]\n[Config B]\nrecord-eventlog = false\n"
+                                                         "[Config C]\nextends = B\n[Config D]\nrecord-eventlog = ${e=false,true}\n"})
+        project = types.SimpleNamespace(get_num_runs_in_config=lambda ini_path, config, mode: 1, get_full_path=lambda path: os.path.join(self.root, path))
+        configs = SimulationProject.collect_ini_file_simulation_configs(project, os.path.join(self.root, "examples/eventlog.ini"))
+        self.assertEqual({config.config: config.record_eventlog for config in configs}, {"General": True, "A": True, "B": False, "C": False, "D": True})
+
 class BaselineTrailerTestCase(unittest.TestCase):
     """
     Rules E2 and E3 for the trailer form of a baseline entry: the map commit A has a mark in the

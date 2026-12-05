@@ -39,15 +39,16 @@ _logger = logging.getLogger(__name__)
 
 TEST_MAP_RECORD_VERSION = 1
 
-def get_test_map_run_key(kind, simulation_task):
+def get_test_map_run_key(kind, simulation_task, sim_time_limit=None):
     """
     Returns the key of a run: the kind of the test, the ini file, the config, the run number and the
     sim time limit, for example ``fingerprint:examples/adhoc/hostautoconf/omnetpp.ini:General:#0:100s``.
-    The tests of one fingerprint group share one run, so the key has no ingredients.
+    The tests of one fingerprint group share one run, so the key has no ingredients. *sim_time_limit*
+    replaces the sim time limit of the task, for example the limit of the ini file for a task without one.
     """
     simulation_config = simulation_task.simulation_config
     ini_path = os.path.normpath(os.path.join(simulation_config.working_directory, simulation_config.ini_file))
-    return f"{kind}:{ini_path}:{simulation_config.config}:#{simulation_task.run_number}:{simulation_task.get_sim_time_limit() or ''}"
+    return f"{kind}:{ini_path}:{simulation_config.config}:#{simulation_task.run_number}:{sim_time_limit or simulation_task.get_sim_time_limit() or ''}"
 
 def get_test_map_run_id(run_key):
     """Returns the short id of a run: the first 10 hex digits of the SHA-1 of its key. The id stays the same from map to map."""

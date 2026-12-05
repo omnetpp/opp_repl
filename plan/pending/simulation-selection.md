@@ -76,14 +76,18 @@ effect on INET code: the eventlog calls `str()` of INET objects.
 
 ### 4.3 Tasks that are always selected
 
-- A task with a CPU time limit (`-T`, or `cpu-time-limit` in the ini): its stop point is not
-  deterministic. A map run that a CPU time limit stopped has `normal_end` false and is already
-  selected.
+- A task with a CPU time limit of the command line (`-T`): its stop point is not deterministic.
+  A `cpu-time-limit` in the ini does not select the task (decision D5).
 - A task with a user interface other than Cmdenv (`-u Qtenv`).
-- A task whose config turns on the eventlog. The config discovery (`simulation/project.py:975-1031`)
-  reads `sim-time-limit` and `cpu-time-limit` with the inheritance of the sections; it reads
-  `record-eventlog` in the same way.
-- A call from Python with `append_args` or extra ini entries: all tasks. The command line has no
+- A task that starts in a debugger (`debug`, `break_at_event_number`, `break_at_matching_event`).
+- A task with `record_eventlog` or `record_pcap`: the eventlog calls `str()` of the model objects,
+  and the PCAP recorder and the computed checksums run code that the runs of the map do not run.
+- A task with extra ini entries (`inifile_entries`).
+- A task whose config turns on the eventlog, if the map has only a statistical run for it. The
+  statistical tests turn off the eventlog, the chart tests do not. The config discovery
+  (`simulation/project.py`) reads `record-eventlog` with the inheritance of the sections, as it
+  reads `sim-time-limit`. Any value other than `false` turns it on, also an iteration variable.
+- A call from Python with `append_args` or `prepend_args`: all tasks. The command line has no
   option for them.
 
 ### 4.4 The run command
@@ -91,8 +95,9 @@ effect on INET code: the eventlog calls `str()` of INET objects.
 - `run_simulations(changes=None, test_map=None, ignore_environment=False, **kwargs)` gets the tasks,
   calls `get_test_selection_for_run()` with the kinds of 4.2, filters the tasks with
   `select_simulation_tasks()`, and sets the split weights from the map (`set_split_weights`).
-- The log gives "Selected N of M simulations for the changes ..." and, with `-l INFO`, the reason of
-  each selected simulation, as `select_test_tasks()` does.
+- The log gives "Selected N of M simulations for the changes ..." at INFO, as `select_test_tasks()`
+  does. The reasons of each selected simulation go to DEBUG (`-l DEBUG`): a selection of all
+  simulations gives thousands of lines.
 - `--sample` is not for simulations: `run_tasks_main` removes it already.
 
 ### 4.5 The map
@@ -109,6 +114,8 @@ kinds: `opp_update_test_map --kind statistical --kind chart`. The weekly map of
 - A simulation that no chart or statistical run covers always runs.
 - The coarse rules of the test selection apply also here, for example R6 for a new `#include`
   outside the function bodies.
+- The config discovery does not read the files that an ini file includes. A `record-eventlog` in
+  such a file is not seen; with a statistical map, such a simulation can be skipped wrongly.
 
 ## 6. Steps
 
@@ -129,8 +136,19 @@ kinds: `opp_update_test_map --kind statistical --kind chart`. The weekly map of
     rule of the harness (`HARNESS_RULES`). R5, R6, R7, R11 and N4 also select all runs.
   - The self tests use E1 (a store entry) for the harness case, because E2 needs a baseline
     repository.
-- [ ] **2. `select_simulation_tasks()`.** The key of 4.2 and the cases of 4.3, with `record-eventlog`
+- [x] **2. `select_simulation_tasks()`.** The key of 4.2 and the cases of 4.3, with `record-eventlog`
   in the config discovery. Self tests for each case of 4.3 and for the `-t` mismatch.
+  Done: `get_simulation_reasons()` and `select_simulation_tasks()` in `select.py`,
+  `SimulationConfig.record_eventlog`, and the `sim_time_limit` argument of
+  `get_test_map_run_key()`. Facts found:
+  - A task without `-t` has no limit of its own (`get_sim_time_limit()` gives None), but the key of
+    its map run holds the limit of the ini. The key of the task therefore takes the limit of the
+    config if the task has none.
+  - The split weights go on all tasks before the filter; `split_total_weight` is their sum. The
+    selected weight and the total then give the number of used splits, as for the tests.
+  - The ini parser of the config discovery does not follow `include` lines. A `record-eventlog` in
+    an included file is not seen (section 5).
+  - A reason for a simulation without a map run has the rule `4.3`, after the section of this plan.
 - [ ] **3. `run_simulations`.** The parameters of 4.4. Check from the command line in INET with the
   statistical map of CI:
   `opp_run_simulations --changes worktree --test-map coverage/test-map/map --ignore-environment`,
@@ -151,3 +169,7 @@ kinds: `opp_update_test_map --kind statistical --kind chart`. The weekly map of
 - **D3 (proposed).** `-u Qtenv` with `--changes` selects all tasks and gives a warning.
 - **D4 (proposed).** No check of the result files on disk (section 5). The documentation tells the
   user to give the commit of the result files as the base.
+- **D5 (proposed).** Only `-T` of the command line selects a simulation. A `cpu-time-limit` of the
+  ini is in the map run too: if the limit stopped that run, its `normal_end` is false and the run
+  is already selected; if the run ended before the limit, the same simulation ends at the same
+  point.

@@ -972,7 +972,7 @@ class SimulationProject:
             # uniformly (assign only while still None), matching OMNeT++'s ini resolution
             # for duplicate keys within a section. The real defaults (False / "DONE") are
             # applied at the consumption site further down.
-            return {"config": config, "abstract": None, "emulation": None, "expected_result": None, "user_interface": None, "description": None, "network": None, "extends": None, "sim_time_limit": None, "cpu_time_limit": None, "real_time_limit": None, "bounded": None}
+            return {"config": config, "abstract": None, "emulation": None, "expected_result": None, "user_interface": None, "description": None, "network": None, "extends": None, "sim_time_limit": None, "cpu_time_limit": None, "real_time_limit": None, "bounded": None, "record_eventlog": None}
         def set_first(config_dict, line, key, value=r"(.*)", convert=lambda s: s, allow_comment=False):
             # Derive the ini key ("sim_time_limit" -> "sim-time-limit") from the dict key so
             # the two can never drift, and keep only the FIRST occurrence within a section
@@ -1008,6 +1008,7 @@ class SimulationProject:
             set_first(config_dict, line, "sim_time_limit")
             set_first(config_dict, line, "cpu_time_limit")
             set_first(config_dict, line, "real_time_limit")
+            set_first(config_dict, line, "record_eventlog")
         general_config_dict = config_dicts["General"]
         for config, config_dict in config_dicts.items():
             config = config_dict["config"]
@@ -1028,7 +1029,10 @@ class SimulationProject:
             emulation = config_dict["emulation"] or False
             expected_result = config_dict["expected_result"] or "DONE"
             user_interface = config_dict["user_interface"] or general_config_dict["user_interface"]
-            simulation_config = SimulationConfig(self, os.path.relpath(working_directory, self.get_full_path(".")), ini_file=ini_file, config=config, sim_time_limit=sim_time_limit, cpu_time_limit=cpu_time_limit, real_time_limit=real_time_limit, bounded=bounded, num_runs=num_runs, abstract=abstract, emulation=emulation, expected_result=expected_result, user_interface=user_interface, description=description)
+            # any value but false, also an iteration variable, can turn on the eventlog
+            record_eventlog = get_inherited(config_dicts, config, "record_eventlog")
+            record_eventlog = record_eventlog is not None and record_eventlog.strip('" ').lower() != "false"
+            simulation_config = SimulationConfig(self, os.path.relpath(working_directory, self.get_full_path(".")), ini_file=ini_file, config=config, sim_time_limit=sim_time_limit, cpu_time_limit=cpu_time_limit, real_time_limit=real_time_limit, bounded=bounded, num_runs=num_runs, abstract=abstract, emulation=emulation, expected_result=expected_result, user_interface=user_interface, description=description, record_eventlog=record_eventlog)
             simulation_configs.append(simulation_config)
         return simulation_configs
 

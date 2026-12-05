@@ -2055,15 +2055,102 @@ def select_fingerprint_test_tasks(multiple_fingerprint_test_tasks, test_selectio
     multiple_fingerprint_test_tasks.tasks = groups
     return selected, total
 
-def get_test_selection_for_run(simulation_project, changes, test_map=None, ignore_environment=False, kinds=None, sample=None):
+def get_test_selection_for_run(simulation_project, changes, test_map=None, ignore_environment=False, kinds=None, sample=None, what="tests"):
     """Returns the :py:class:`TestSelection` for the ``changes`` option of a run command, and logs what the selection includes."""
     test_selection = select_tests(simulation_project=simulation_project, changes=changes, map_folder=test_map, kinds=kinds, ignore_environment=ignore_environment, sample=sample)
     if test_selection.changes.is_target_dirty():
-        _logger.warning(f"The working tree has changes that the changes {changes} do not include; the tests run with them")
+        _logger.warning(f"The working tree has changes that the changes {changes} do not include; the {what} run with them")
     for reason in test_selection.environment:
         if not ignore_environment:
-            _logger.warning(f"All tests are selected: {reason.detail}")
+            _logger.warning(f"All {what} are selected: {reason.detail}")
     return test_selection
+
+# The kinds of the map whose runs can stand for a simulation of opp_run_simulations, in this order. A chart test runs its
+# simulations with no extra argument. A statistical test adds only omnetpp options, and of these only the eventlog, which
+# it turns off, changes which code of the model runs. A fingerprint, smoke or sanitizer test turns off the statistics or
+# the result files, so the code of the result filters does not run (section 3 of plan/pending/simulation-selection.md).
+SIMULATION_RUN_KINDS = ("chart", "statistical")
+
+def _get_simulation_argument_reason(simulation_task):
+    # the reason if an argument of the task makes its run unlike each run of the map (section 4.3 of the plan)
+    if simulation_task.get_cpu_time_limit():
+        return "a CPU time limit (-T) can stop the run at a point that is not deterministic"
+    if (simulation_task.user_interface or "Cmdenv") != "Cmdenv":
+        return f"the user interface {simulation_task.user_interface} is interactive"
+    if simulation_task.debug:
+        return "the run starts in a debugger"
+    if simulation_task.record_eventlog:
+        return "the eventlog calls str() of the objects of the model, and the runs of the map do not record it"
+    if simulation_task.record_pcap:
+        return "the PCAP recorder and the computed checksums run code that the runs of the map do not run"
+    if simulation_task.inifile_entries:
+        return "extra ini entries: " + ", ".join(simulation_task.inifile_entries[:3])
+    return None
+
+def _find_simulation_run_key(simulation_task, test_map, kinds):
+    # the key of the run of the map that stands for the simulation: the first kind of kinds whose run has the key of the
+    # task, with the sim time limit of the task, else of the ini file; None if the map has no such run
+    from opp_repl.test.test_map.record import get_test_map_run_key
+    simulation_config = simulation_task.simulation_config
+    sim_time_limit = simulation_task.get_sim_time_limit() or simulation_config.sim_time_limit
+    for kind in kinds:
+        if kind == "statistical" and simulation_config.record_eventlog:
+            # a statistical test turns off the eventlog that the ini file turns on
+            continue
+        run_key = get_test_map_run_key(kind, simulation_task, sim_time_limit=sim_time_limit)
+        if run_key in test_map.run_key_index:
+            return run_key
+    return None
+
+def get_simulation_reasons(simulation_task, test_selection, kinds=SIMULATION_RUN_KINDS, extra_args=False):
+    """
+    Returns the reasons why the simulation of *simulation_task* can give other results at the target of the changes
+    of *test_selection* than at their base; an empty list if its results stay the same. A run of the map stands for
+    the simulation if its kind is one of *kinds* and it has the key of the simulation (the sim time limit of the task,
+    else of the ini file): then the reasons are those of that run (:py:meth:`TestSelection.get_run_reasons`). A
+    simulation without such a run, or with an argument that makes its run unlike the runs of the map (a CPU time
+    limit, an interactive user interface, a debugger, the eventlog, the PCAP recorder, extra ini entries, or
+    *extra_args*), is always selected.
+    """
+    detail = "extra arguments of the command line" if extra_args else _get_simulation_argument_reason(simulation_task)
+    if detail:
+        return [Reason("4.3", None, detail, None)]
+    if test_selection.run_everything:
+        return [test_selection.run_everything[0]]
+    run_key = _find_simulation_run_key(simulation_task, test_selection.test_map, kinds)
+    if run_key is None:
+        if "statistical" in kinds and simulation_task.simulation_config.record_eventlog:
+            return [Reason("4.3", None, "the ini file turns on the eventlog, which the statistical tests turn off, and no other run of the map has the key of the simulation", None)]
+        return [Reason("4.3", None, f"no {' or '.join(kinds)} run of the map has the key of the simulation", None)]
+    return test_selection.get_run_reasons(run_key)
+
+def select_simulation_tasks(multiple_simulation_tasks, test_selection, kinds=SIMULATION_RUN_KINDS, extra_args=False):
+    """
+    Keeps only the simulations of *multiple_simulation_tasks* whose results the changes of *test_selection* can
+    change (see :py:func:`get_simulation_reasons`), and logs how many. If the map has the times of the runs, each
+    simulation gets the time of its run as the weight of the split (the median time for a simulation without a run).
+    """
+    test_map = test_selection.test_map
+    times = []
+    for task in multiple_simulation_tasks.tasks:
+        run_key = _find_simulation_run_key(task, test_map, kinds)
+        times.append(test_map.runs[test_map.run_ids[test_map.run_key_index[run_key]]].get("elapsed") if run_key else None)
+    known = [time for time in times if time is not None]
+    if known:
+        median = statistics.median(known)
+        for task, time in zip(multiple_simulation_tasks.tasks, times):
+            task.split_weight = median if time is None else time
+        multiple_simulation_tasks.split_total_weight = sum(task.split_weight for task in multiple_simulation_tasks.tasks)
+    tasks = []
+    for task in multiple_simulation_tasks.tasks:
+        reasons = get_simulation_reasons(task, test_selection, kinds=kinds, extra_args=extra_args)
+        if reasons:
+            _logger.debug(f"Selected the simulation {task.simulation_config.working_directory}/{task.simulation_config.ini_file} {task.simulation_config.config} #{task.run_number}: " + "; ".join(str(reason) for reason in reasons))
+            tasks.append(task)
+    everything = test_selection.run_everything[0] if test_selection.run_everything else None
+    _logger.info(f"Selected {len(tasks)} of {len(multiple_simulation_tasks.tasks)} simulations for the changes {test_selection.changes.describe()}" + (f": {everything}" if everything else ""))
+    multiple_simulation_tasks.tasks = tasks
+    return multiple_simulation_tasks
 
 def select_test_tasks(kind, multiple_test_tasks, test_selection):
     """
