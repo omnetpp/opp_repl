@@ -59,9 +59,14 @@ include guard makes the new line empty.
 
 ## 4. Steps
 
-- [ ] **0. The check of the `bin/` wrappers.** A self test: each entry point of `pyproject.toml`
+- [x] **0. The check of the `bin/` wrappers.** A self test: each entry point of `pyproject.toml`
   has a wrapper in `bin/` that calls the same function, and each thin Python wrapper in `bin/` is an
   entry point. The module goes into the list of `opp_repl_self_test`.
+  Done: `opp_repl/test/self/test_bin_scripts.py`. A thin wrapper is a Python script with at most
+  6 lines of code that imports from `opp_repl`; `opp_sandbox` (bash) and `opp_summarize_changes`
+  (116 lines) are commands of their own. A copy without `bin/opp_select_tests` and with a new
+  wrapper `opp_foo` fails both tests. opp_repl has no CI job for the self tests; they run with
+  `opp_repl_self_test`.
 - [ ] **1. Build tables.** `make_system_include_table()` in `build.py`, called by
   `make_test_map_build_tables()`. Self tests with a fake tree: a header in two search folders, a name
   that a folder before them shadows, the `-M` text and the `-v` text.
