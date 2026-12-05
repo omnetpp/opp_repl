@@ -156,6 +156,11 @@ def read_make_rule_files(text):
     _, _, dependencies = text.partition(": ")
     return [dependency.replace("\0", " ") for dependency in dependencies.split()]
 
+def get_folder_prefix(folder):
+    """Returns the prefix of the project paths in *folder*: ``"src/"`` for ``src``, and ``""`` for the root (``.``)."""
+    folder = os.path.normpath(folder)
+    return "" if folder == "." else folder + "/"
+
 def get_include_names(files, search_folders):
     """
     Returns ``{name: file}`` for each name of an ``#include <name>`` that resolves to one of *files*.
@@ -209,14 +214,14 @@ def make_system_include_table(simulation_project, translation_units, mode="cover
             _logger.warning(f"The system include table has no entry for {cpp_folder}: the build wrote no {copts_file}")
             continue
         with open(copts_file) as f:
-            args = [*compiler, *shlex.split(config.cxxflags), *remove_dependency_options(shlex.split(f.read()))]
+            args = [*compiler, *remove_dependency_options([*shlex.split(config.cxxflags), *shlex.split(f.read())])]
         cwd = os.path.join(root_folder, cpp_folder)
         result = subprocess.run([*args, "-E", "-x", "c++", os.devnull, "-o", os.devnull, "-v"], cwd=cwd, capture_output=True, text=True)
         search_folders = [os.path.realpath(os.path.join(cwd, folder)) for folder in read_include_search_folders(result.stderr)]
         if result.returncode != 0 or not search_folders:
             _logger.warning(f"The system include table has no entry for {cpp_folder}: the compiler gave no search folders:\n{result.stderr[-2000:]}")
             continue
-        units = [unit for unit in translation_units if unit.startswith(os.path.join(cpp_folder, "")) and os.path.splitext(unit)[1] in (".cc", ".cpp", ".cxx")]
+        units = [unit for unit in translation_units if unit.startswith(get_folder_prefix(cpp_folder)) and os.path.splitext(unit)[1] in (".cc", ".cpp", ".cxx")]
         def preprocess(unit):
             result = subprocess.run([*args, "-M", "-MT", "x", os.path.relpath(unit, cpp_folder)], cwd=cwd, capture_output=True, text=True)
             return unit, [os.path.realpath(os.path.join(cwd, file)) for file in read_make_rule_files(result.stdout)] if result.returncode == 0 else None

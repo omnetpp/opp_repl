@@ -457,7 +457,8 @@ class TestMap:
         table = self.get_system_includes()
         if table is None:
             return False
-        names = next((names for folder, names in table["names"].items() if translation_unit.startswith(os.path.join(folder, ""))), {})
+        from opp_repl.test.test_map.build import get_folder_prefix
+        names = next((names for folder, names in table["names"].items() if translation_unit.startswith(get_folder_prefix(folder))), {})
         header = names.get(name)
         if header is None:
             return False

@@ -172,6 +172,9 @@ class BuildTablesTestCase(unittest.TestCase):
         self.assertEqual(read_make_rule_files("x: inet/a/A.cc \\\n  /usr/include/a\\ b.h /usr/include/c++/15/limits\n"),
                          ["inet/a/A.cc", "/usr/include/a b.h", "/usr/include/c++/15/limits"])
 
+    def test_the_prefix_of_a_folder(self):
+        self.assertEqual([get_folder_prefix(folder) for folder in ("src", "src/", ".", "./")], ["src/", "src/", "", ""])
+
     def test_include_names_follow_the_search_order(self):
         # first/stdlib.h hides second/stdlib.h, as the stdlib.h of libstdc++ hides the one of /usr/include
         for path in ["first/stdlib.h", "second/stdlib.h", "second/limits", "second/sub/z.h"]:
