@@ -192,13 +192,16 @@ kinds: `opp_update_test_map --kind statistical --kind chart`. The weekly map of
   - The chart map covers 5 times more simulations than the statistical map. Of the 924
     simulations of the statistical map, 107 are also in the chart map. A second map adds 817
     simulations (4.4 %); decision D2 stays.
-- [ ] **5. Documents.** A section in `doc/test_map.md`. The colleague message and the Claude doc
+- [x] **5. Documents.** A section in `doc/test_map.md`. The colleague message and the Claude doc
   "Test map commands of opp_repl" say that `opp_run_simulations` does not use the selection yet;
   change them.
   Done in `doc/test_map.md`: the section "Run simulations", and `opp_run_simulations` at the
   option `--test-map`. The comments of `select.py` name that section, not this plan. Open: the
   Claude doc and the colleague message change after the push of this branch. The colleagues
   install opp_repl from GitHub, and the function is not there before the push.
+  Done after the push of 01655d5 to `main` on 2026-12-05: the Claude doc names `01655d5` as the
+  oldest commit and has the commands of `opp_run_simulations --changes`; the new colleague message
+  went to the user.
 - [x] **6. Optional: `opp_select_tests --kind simulation`.** It lists the selected simulations
   without a run.
   Dropped: `opp_run_simulations --changes ... --dry-run -l DEBUG` gives the same list with the
