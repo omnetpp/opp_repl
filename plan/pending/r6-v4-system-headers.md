@@ -86,13 +86,38 @@ include guard makes the new line empty.
   gives `#include <name>` (more than 4 tokens, `<` first and `>` last) to the table. The test covers
   `<limits>` that a.cc includes, `<stdlib.h>` that resolves to the libstdc++ header that only b.cc
   includes, `<vector>` without a name, `<sub/c.h>` of the project, and a map without the table.
-- [ ] **4. Check in INET.** A release build at the map commit 50d7d3655e. Make the table from that
+- [x] **4. Check in INET.** A release build at the map commit 50d7d3655e. Make the table from that
   build, put it into the statistical map of CI, and select for an added `#include <...>` that the
   file includes already and for one that it does not. Measure the time of the pass and the size of
   the table.
-- [ ] **5. Documents.** `doc/test_map.md` (the build tables, the layout of the map, R6). R6 v4 in
-  section 5.1 and in the steps of `test-selection.md`. The Limits line of the Claude doc "Test map
-  commands of opp_repl".
+  Done in a detached INET worktree `inet-r6-v4-check` at 50d7d3655e, release build with
+  omnetpp-6.x. The maps of CI use the coverage build; its options differ in `-O`, `NDEBUG` and the
+  coverage options.
+  - The pass: 1720 translation units, none failed; 568 headers outside the project, 4599 names.
+    25.7 s on 32 cores, 168 s of CPU time (about 45 s on 4 cores). Two passes gave the same table.
+  - `system-includes.json`: 830 KB, 58 KB with gzip; the whole map has 59 MB.
+  - The selection with the statistical map of CI (944 runs) and a line after the includes of
+    `UdpSink.cc`:
+
+    | Added line | Map without the table | Map with the table |
+    |---|---|---|
+    | `#include <limits>` | all (R6) | 0 of 944 |
+    | `#include <regex>` | all (R6) | all (R6) |
+    | `#include <stdlib.h>` | all (R6) | all (R6): the `stdlib.h` of libstdc++ is not in the unit |
+
+  - `clang++ -E -P` of `UdpSink.cc` with and without `#include <limits>`: only `__LINE__` differs,
+    in 4 lines (the line numbers of `EV` and the names that `Define_Module` makes). The selection
+    takes a shift of lines as no change already.
+  - `<limits>` is in 1715 of the 1720 units, `<regex>` in 2.
+  - Without a clone of the statistical baselines, E2 selects all tests after R6 v4; the check
+    used a local clone with `origin` on GitHub and `opp_checkout_test_baselines statistical`.
+  - The CI: a scheduled full map run takes the head of `github_ci`, and the updates keep the
+    opp_repl commit of their map. So the maps of CI get the table at the first full map run after
+    a push of `github_ci`.
+- [x] **5. Documents.** `doc/test_map.md` (the build tables, the layout of the map, R6). R6 v4 in
+  section 5.1 and in the steps of `test-selection.md`.
+- [ ] **6. After the push.** The Limits line of the Claude doc "Test map commands of opp_repl" and
+  of the chat message for the colleagues, when a full map of CI has `system-includes.json`.
 
 ## 5. Decisions
 

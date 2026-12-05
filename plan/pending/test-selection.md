@@ -224,6 +224,15 @@ no function for a static initializer, so it does not show whether the header def
 object), `#if` and the other directives, data with dynamic initialization, a static member, a
 registration macro and `using`.
 
+**R6 v4 (2026-12-05, approved by the user).** INET commit 603f390519 added `#include <limits>` to
+`TcpConnectionUtil.cc`, and R6 v3 selected all tests: the map recorded only project headers, but
+the file included `<limits>` already, at depth 9. The build tables now have a system include
+table (`plan/pending/r6-v4-system-headers.md`): the compiler preprocesses each translation unit with
+`-M` and the options of the build, and gives the search folders of `#include <...>` with `-v`. The
+table maps each `#include <name>` to the header that the search order gives on the machine of the
+map. An added `#include <name>` is then included already if the translation unit includes that
+header at side A, with the same assumptions as v3. A map without the table gives R6, as before.
+
 ### 5.2 NED
 
 **Record.** For each run, the instantiated NED types (`print-instantiated-ned-types`). The selection
@@ -1373,6 +1382,11 @@ from a `pip install` of git, as in CI. The results:
     initializer of a static object). The script loads the `inet.opp` of phase 2, which does not
     name the CI files of each kind, so H6 now selects all tests at 61 positions with a workflow
     change; that is a fault of the replay setup, not of the rules.
+- [x] R6 v4 (5.1): an `#include <...>` of a header that the translation unit includes already, with
+  the system include table (`plan/pending/r6-v4-system-headers.md`). At 50d7d3655e with the
+  statistical map of CI: an added `#include <limits>` in `UdpSink.cc` selects 0 of 944 tests
+  instead of all; `<regex>` and `<stdlib.h>` still select all (R6). The pass takes 168 s of CPU
+  time for the 1720 translation units of INET.
 - [x] R3 for the opp kinds. The user asked on 2026-11-29 if the tests that check line numbers
   can go, because they make the selection less simple, and their use in a test is not clear.
   The facts (INET a3947d6101):

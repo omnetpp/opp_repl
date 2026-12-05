@@ -189,11 +189,19 @@ The build tables come from the coverage build of the map commit:
   `nm` output of the objects;
 - the include table: for each translation unit, the project headers that it
   includes (the `.d` files of the build);
+- the system include table: for each translation unit, all headers that it
+  includes, also those outside the project, and the header that each
+  `#include <name>` resolves to in the search order of the compiler. The
+  compiler preprocesses each translation unit again with `-M` and the options
+  of the build (`CXX`, `CXXFLAGS`, and `.last-copts` of the object folder),
+  because the `.d` files of `-MMD` do not list system headers;
 - the NED type table: for each NED type of the NED folders, its file and the
   types that it refers to by `extends` and `like`, resolved with the name rules
   of omnetpp (`opp_nedtool` gives the syntax tree).
 
-For INET, the tables take about 10 s and 1.8 GB of memory.
+For INET, the tables take about 10 s and 1.8 GB of memory, and the system
+include table about 25 s more on 32 cores (170 s of CPU time for 1720
+translation units).
 
 ## Layout of the map
 
@@ -213,6 +221,7 @@ file tells which runs used which part of the source file of the same name:
 | `tests.json` | for each test kind and test key: its runs |
 | `emitter-sets.json` | the sets of more than 20 translation units that emit a function, by id |
 | `release-only.json` | the blocks that only a release build compiles, with their names, the project files that they include, and their runs (see below) |
+| `system-includes.json` | the system include table: `headers`, the headers outside the project; `units`, the headers of each translation unit as a bit set over `headers` (hex); `names`, for each C++ folder, the header of each `#include <name>`, a project path or an index in `headers`. A map without it selects all tests for each added `#include <...>` (rule R6) |
 | `header.json` | the project, the map commit, the omnetpp commit, the opp_repl version and commit (also of an installed package, from `opp_repl/_version.py`), the compiler, the enabled features, the versions of the Python packages of the charts, the date; `updates`, `full_commit` and for an update `update_of` |
 | `build-tables.json.gz` | the build tables of the map commit, for the next update |
 
@@ -462,7 +471,7 @@ selection, but not a wrong one.
 | --- | --- |
 | C++ file, only comments or white space | none |
 | C++ file, inside a function body | the tests that ran the function |
-| C++ source, outside the function bodies, only items that change no static initialization: function definitions, a `#define` or `#undef` that no `#include` follows, a `constexpr` constant or a `const` constant of a fundamental type with literals, an added `#include` of a header that the translation unit includes already | the tests that ran a changed function, and the tests of the functions that use a new or changed name |
+| C++ source, outside the function bodies, only items that change no static initialization: function definitions, a `#define` or `#undef` that no `#include` follows, a `constexpr` constant or a `const` constant of a fundamental type with literals, an added `#include "..."` or `#include <...>` of a header that the translation unit includes already (for `<...>`, only with `system-includes.json`) | the tests that ran a changed function, and the tests of the functions that use a new or changed name |
 | C++ source, outside the function bodies, another item (data, a static member, a registration macro, another `#include`, `using`, `#if`); a new or removed source | all tests, because the static initialization of each process can change |
 | C++ header, outside the function bodies; a removed header | the tests that ran a function whose emitting translation units all include a changed header, and the tests whose own code includes it; for a constructor or a destructor that every run uses, only the shortest run |
 | a file outside the C++ folders that the own code of a test includes | the tests whose own code includes it |
