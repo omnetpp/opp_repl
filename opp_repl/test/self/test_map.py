@@ -350,6 +350,23 @@ class WriterTestCase(unittest.TestCase):
             with self.assertRaises(Exception):
                 _demangle(["_ZN1AC2Ev"])
 
+    def test_the_system_include_table_is_a_table_of_the_map(self):
+        import io
+        import json
+        # build tables without the table give a map without the file
+        self.assertFalse(os.path.exists(os.path.join(self.map_folder, "system-includes.json")))
+        table = {"headers": ["/usr/include/c++/15/limits"], "units": {"src/a/A.cc": "1"}, "names": {"src": {"limits": 0, "a/A.h": "src/a/A.h"}}}
+        map_folder = os.path.join(self.folder.name, "map-system")
+        write_test_map(read_test_map_records([self.records_folder]), dict(self.build_tables, system_includes=table), self.folder.name, map_folder,
+                       header={"project": "x"}, tracked_files=set())
+        with open(os.path.join(map_folder, "system-includes.json")) as f:
+            self.assertEqual(json.load(f), table)
+        # the query of the files that the runs used does not take it for the map file of a project file
+        output = io.StringIO()
+        show_test_map(map_folder, test_filter=".", output_stream=output)
+        self.assertNotIn("system-includes", output.getvalue())
+        self.assertIn("src/a/A.cc", output.getvalue())
+
     def test_translation_units_and_includes(self):
         self.assertEqual(self.read("src/a/A.cc.json")["tu_runs"], "all")
         self.assertEqual(self.read("src/b/B.cc.json")["tu_runs"], ["r000000001"])

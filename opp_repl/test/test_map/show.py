@@ -8,9 +8,12 @@ import os
 import re
 import sys
 
+from opp_repl.test.test_map.writer import TEST_MAP_TOP_LEVEL_FILES
+
 __sphinx_mock__ = True # ignore this module in documentation
 
-_TABLE_FILES = {"runs.json", "tests.json", "header.json", "emitter-sets.json", "release-only.json"}
+# the tables at the top of the map; the other .json files are the map files of project files
+_TABLE_FILES = set(TEST_MAP_TOP_LEVEL_FILES)
 
 def read_test_map_file(map_folder, path):
     """Returns the content of the map file of *path* (a source file), or None if the map has none."""

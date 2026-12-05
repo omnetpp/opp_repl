@@ -75,7 +75,10 @@ include guard makes the new line empty.
   `system_includes` (None without a table). The pass leaves out a leading `ccache` and the `.c`
   files: the Makefile of INET has a rule only for `.cc`. One self test runs the real compiler
   (`clang++` or `g++`) on a fake tree with an `-isystem` folder outside the project.
-- [ ] **2. Map.** `system-includes.json` in `write_test_map()`, and the list of the top-level files.
+- [x] **2. Map.** `system-includes.json` in `write_test_map()`, and the list of the top-level files.
+  Done: the writer writes the file only if the build tables have the table, with `indent=1`, so that
+  each header, unit and name is on its own line of a git diff. `show.py` now takes its list of
+  tables from `TEST_MAP_TOP_LEVEL_FILES`.
 - [ ] **3. Selection.** R6 v4 in `_is_included_already()` with `TestMap.get_system_includes()`. Self
   tests: an included header gives no R6; a shadowed name gives R6; a map without the table gives R6;
   a project header through `<...>`.

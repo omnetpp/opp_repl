@@ -20,6 +20,9 @@ runs used which part of the source file of the same name (see the test selection
   more than 20 translation units that emit a function) and ``header.json``.
 - ``release-only.json``: the blocks that only a release build compiles (see
   :py:mod:`opp_repl.test.test_map.ndebug`), with their names, includes and runs (map version 3).
+- ``system-includes.json``: the system include table of the build tables (see
+  :py:func:`opp_repl.test.test_map.build.make_system_include_table`), for rule R6 v4. A map without
+  it gives R6 for each added ``#include <...>``.
 
 A set of runs is ``"all"``, ``{"except": [run ids]}`` if it holds more than half of the runs, or a
 list of run ids. Each map file has one JSON value on each line, so that a git diff shows one function
@@ -266,7 +269,7 @@ def read_test_map_members(records_folders):
     return dict(members)
 
 # the files of a map that describe the map and not a file of the project
-TEST_MAP_TOP_LEVEL_FILES = ["header.json", "runs.json", "tests.json", "emitter-sets.json", "release-only.json"]
+TEST_MAP_TOP_LEVEL_FILES = ["header.json", "runs.json", "tests.json", "emitter-sets.json", "release-only.json", "system-includes.json"]
 
 def read_test_map_runs(map_folder, build_tables):
     """
@@ -549,6 +552,9 @@ def write_test_map(records, build_tables, root_folder, output_folder, header=Non
             tests[kind][test_key] = sorted(run_id for run_id in map(get_test_map_run_id, run_keys) if run_id in run_id_set)
     write("emitter-sets.json", {"sets": emitter_sets}, True)
     write("release-only.json", {"blocks": release_only}, True)
+    if build_tables.get("system_includes"):
+        # rule R6 v4 of the selection; one header, unit or name on each line
+        write("system-includes.json", build_tables["system_includes"], False)
     write("runs.json", runs, True)
     write("tests.json", dict(tests), False)
     header = dict(header or {}, runs=len(records), unresolved_ned_types=sorted(unresolved_types), ned_errors=build_tables.get("ned_errors", []))
