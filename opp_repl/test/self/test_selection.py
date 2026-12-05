@@ -771,6 +771,34 @@ class SelectionTestCase(unittest.TestCase):
         self.assertEqual(runs, {"r1", "r2"})
         self.assertIn("R-NDEBUG", [reason.rule for _, reason in selection.entries])
 
+    def select_runs(self, files):
+        # the whole selection of the changes in the working tree, and the rules of each run of the map by its key
+        write_files(self.root, files)
+        with open(os.path.join(self.map_folder, "header.json"), "w") as f:
+            json.dump(dict(MAP_FILES["header.json"], commit=self.map_commit), f)
+        with unittest.mock.patch("opp_repl.test.test_map.find.find_test_map", lambda simulation_project, base, map_folder: map_folder), \
+             unittest.mock.patch("opp_repl.test.test_map.select.get_environment_differences", lambda test_map, simulation_project: []):
+            selection = select_tests(FakeProject(self.root), map_folder=self.map_folder, kinds=["fingerprint"])
+        return {run_id: [reason.rule for reason in selection.get_run_reasons(self.test_map.runs[run_id]["key"])] for run_id in self.test_map.run_ids}, selection
+
+    def test_a_body_change_selects_the_run_of_the_function(self):
+        # r3 did not end normally, so each selection selects it
+        runs, selection = self.select_runs({"src/a.cc": SOURCES["src/a.cc"].replace("return 1;", "return 5;")})
+        self.assertEqual(runs, {"r1": ["R2"], "r2": [], "r3": ["4.3"]})
+        self.assertEqual([reason.detail for reason in selection.get_run_reasons("fingerprint:examples/omnetpp.ini:Four:#0:1s")], ["the run is not in the map"])
+
+    def test_a_change_of_the_test_harness_selects_no_run(self):
+        # a store entry selects its test (E1), and a file of the CI jobs selects all tests (H6), but no run
+        entries = json.loads(SOURCES["store.json"])
+        entries[0]["fingerprint"] = "2222-2222"
+        runs, selection = self.select_runs({"store.json": json.dumps(entries), "_scripts/ci/build.sh": "x\n"})
+        self.assertEqual(runs, {"r1": [], "r2": [], "r3": ["4.3"]})
+        self.assertEqual(selection.get_kind("fingerprint").everything.rule, "H6")
+
+    def test_a_change_outside_the_bodies_of_a_source_selects_all_runs(self):
+        runs, _ = self.select_runs({"src/a.cc": "#include <vector>\n" + SOURCES["src/a.cc"]})
+        self.assertEqual(runs, {"r1": ["R6"], "r2": ["R6"], "r3": ["R6"]})
+
 class BaselineTrailerTestCase(unittest.TestCase):
     """
     Rules E2 and E3 for the trailer form of a baseline entry: the map commit A has a mark in the

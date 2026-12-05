@@ -62,6 +62,9 @@ KIND_LEVEL_KINDS = {"feature", "validation"}
 # The kinds whose tests share runs: the ingredients of a fingerprint run, and the chart tests of an .anf file, which read
 # the same simulations. The weight of a split counts such runs once, and the chart tests of an .anf file go into one split.
 SHARED_RUN_KINDS = {"fingerprint", "chart"}
+# The rules that select all tests because of a file of the test harness, not of the runs: a file that the CI jobs run
+# (H6). They do not select a run of the map for a simulation (TestSelection.get_run_reasons).
+HARNESS_RULES = {"H6"}
 FEATURE_INPUT_CLASSES = {"build", "cpp", "msg", "ned", "ini"}
 
 class Reason(collections.namedtuple("Reason", ["rule", "path", "detail", "side"])):
@@ -392,6 +395,8 @@ class TestMap:
         self.runs = self._read_json("runs.json")
         self.run_ids = list(self.runs)
         self.run_index = {run_id: index for index, run_id in enumerate(self.run_ids)}
+        # the index of each run by its key (get_test_map_run_key)
+        self.run_key_index = {run["key"]: index for index, run in enumerate(self.runs.values()) if run.get("key")}
         self.all = (1 << len(self.run_ids)) - 1
         self.tests = self._read_json("tests.json")
         self.run_tests = collections.defaultdict(list)
@@ -1632,6 +1637,25 @@ class TestSelection:
         self.kinds = kinds
         # the number of commits from the map commit to the base, or None if the map commit is not an ancestor
         self.age = None
+        # the reasons of each run index of the map, and the reasons that select all runs (get_run_reasons)
+        self.run_reasons = {}
+        self.run_everything = []
+
+    def get_run_reasons(self, run_key):
+        """
+        Returns the reasons why the run of the map with the key *run_key* (see
+        :py:func:`opp_repl.test.test_map.record.get_test_map_run_key`) can give another result at C than at B:
+        a reason that selects all runs, a reason for a key that the map does not hold, or the reasons of the
+        rules that select the run. Returns an empty list if the run gives the same result. The rules of the
+        test harness do not select a run: the expected results and the baselines (E1 to E6), the test code
+        and the Python code of the project (H2 to H4), and the CI files (H6).
+        """
+        if self.run_everything:
+            return [self.run_everything[0]]
+        index = self.test_map.run_key_index.get(run_key)
+        if index is None:
+            return [Reason("4.3", None, "the run is not in the map", None)]
+        return self.run_reasons.get(index, [])
 
     def get_kind(self, kind):
         return self.kinds.get(kind) or KindSelection(kind, everything=Reason("4.3", None, f"the map has no {kind} tests", None))
@@ -1939,6 +1963,8 @@ def select_tests(simulation_project=None, changes=WORKTREE, map_folder=None, kin
             _add_sample(kind_selection, test_map, sample, changes.base if changes.target == WORKTREE else changes.target)
         result[kind] = kind_selection
     test_selection = TestSelection(test_map, changes, map_folder, sides, environment, result)
+    test_selection.run_reasons = run_reasons
+    test_selection.run_everything = [reason for reason in everything if reason.rule not in HARNESS_RULES]
     if is_ancestor:
         test_selection.age = int(_git(root_folder, "rev-list", "--count", f"{map_commit}..{changes.base}").stdout.strip())
     return test_selection

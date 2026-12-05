@@ -1,6 +1,7 @@
 # Change-based selection of simulations
 
-> **Status:** planned 2026-12-05, not started · **Owner:** opp_repl · **Builds on:**
+> **Status:** planned 2026-12-05, in work on branch `topic/simulation-selection` (worktree
+> `opp_repl-simulation-selection`) · **Owner:** opp_repl · **Builds on:**
 > `plan/pending/test-selection.md` (the test map and the rules) · **Documents:** `doc/test_map.md`
 
 `opp_run_simulations --changes <change>` runs only the simulations whose results the change can
@@ -111,14 +112,23 @@ kinds: `opp_update_test_map --kind statistical --kind chart`. The weekly map of
 
 ## 6. Steps
 
-- [ ] **0. An INET tree that builds.** The tests of step 4 need config discovery, and config
+- [x] **0. An INET tree that builds.** The tests of step 4 need config discovery, and config
   discovery builds INET. On 2026-12-05 inet-master had a mix of generated message files: 212 `_m.h`
   files of omnetpp 6.4 and 33 of omnetpp-6.x (6.5), so it did not build with either omnetpp. Use a
   new worktree, or `make MODE=release clean` in inet-master with omnetpp-6.x.
-- [ ] **1. The run-level result.** `TestSelection` keeps the run reasons; add
+  Done: a detached INET worktree `inet-simulation-selection` at the map commit 50d7d3655e, built
+  in release mode with omnetpp-6.x (0 errors). inet-master stays as it was.
+- [x] **1. The run-level result.** `TestSelection` keeps the run reasons; add
   `get_run_reasons(run_key)`. Self test in `test/self/test_selection.py`: a change of a function
   selects the runs that ran it, a key that the map does not hold is selected, an E2 reason does not
   select a run.
+  Done: `TestSelection.run_reasons`, `run_everything` and `get_run_reasons()`. Facts found:
+  - The lookup uses the `key` field of each run (`TestMap.run_key_index`), not the SHA-1 of the
+    key: the run ids of the self-test maps are `r1`, `r2` and `r3`.
+  - Of the rules that select all runs (`add_all`), only H6 (a file that the CI jobs run) is a
+    rule of the harness (`HARNESS_RULES`). R5, R6, R7, R11 and N4 also select all runs.
+  - The self tests use E1 (a store entry) for the harness case, because E2 needs a baseline
+    repository.
 - [ ] **2. `select_simulation_tasks()`.** The key of 4.2 and the cases of 4.3, with `record-eventlog`
   in the config discovery. Self tests for each case of 4.3 and for the `-t` mismatch.
 - [ ] **3. `run_simulations`.** The parameters of 4.4. Check from the command line in INET with the
