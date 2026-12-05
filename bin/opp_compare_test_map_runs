@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+
+from opp_repl.main import *
+
+compare_test_map_runs_main()

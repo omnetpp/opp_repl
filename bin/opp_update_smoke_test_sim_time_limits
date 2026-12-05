@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+
+from opp_repl.main import *
+
+update_smoke_test_sim_time_limits_main()

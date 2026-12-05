@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+
+from opp_repl.main import *
+
+show_test_map_main()
