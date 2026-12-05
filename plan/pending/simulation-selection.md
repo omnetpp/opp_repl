@@ -1,0 +1,143 @@
+# Change-based selection of simulations
+
+> **Status:** planned 2026-12-05, not started · **Owner:** opp_repl · **Builds on:**
+> `plan/pending/test-selection.md` (the test map and the rules) · **Documents:** `doc/test_map.md`
+
+`opp_run_simulations --changes <change>` runs only the simulations whose results the change can
+change. It uses the test map of the change-based test selection. The other simulations keep the
+result files that they have.
+
+## 1. The problem
+
+`opp_run_simulations` accepts `--changes`, `--test-map` and `--ignore-environment`, because the
+parser of all run commands has them (`main.py`, `parse_run_tasks_arguments`). But `run_tasks_main`
+(`main.py:104-117`) removes these options when the main function has no `changes` parameter, and
+logs "The test selection does not hold the simulations yet, so all of them run". `run_simulations`
+(`simulation/task.py:876`) has no such parameter.
+
+A user who changes the code and wants new result files must now run all simulations, or select
+them by hand.
+
+## 2. What exists
+
+- `select_tests()` (`test/test_map/select.py:1812`) already finds the runs of the map that a change
+  can change: `run_reasons` (line 1899) holds the reasons of each run index. Then it gives these
+  reasons to the tests that use each run (`tests.json`). It does not give the result for each run.
+- The key of a map run is `kind:ini path:config:#run number:sim time limit`
+  (`get_test_map_run_key`, `test/test_map/record.py:42-50`).
+- The test commands call `apply_test_map_options()` (`select.py:2153`), which selects the tasks and
+  sets the split weights from the map.
+- `run_tasks_main` reads the signature of the main function. A `run_simulations` with a `changes`
+  parameter gets the options with no change in `main.py`.
+
+## 3. The correctness rule for a simulation
+
+The rule of the test selection (section 4 of `test-selection.md`) applies to a run: if diff(A,B) and
+diff(A,C) touch no input of the map run R, then R gives the same result at B and at C. A map run R
+can stand for a simulation S only if S has the same key as R and the same arguments that change
+which code runs. Section 7 of `test-selection.md` explains why the stop point must be the same:
+`finish()` runs at the stop point.
+
+| Kind of map run | Sim time limit | Arguments | Can stand for S |
+| --- | --- | --- | --- |
+| chart | `simulation_config.sim_time_limit` (`chart.py:207`) | none added (`chart.py:319`) | yes |
+| statistical | `simulation_config.sim_time_limit` (`statistical.py:265`) | eventlog off, param recording off, precision 17, file names (`statistical.py:28-35`); omnetpp code only | yes, except for an ini that turns on the eventlog |
+| fingerprint | the stored value | `--**.statistic-recording=false` and no result files (`fingerprint/task.py:181`) | no: the INET result filters and the code behind `mayHaveListeners()` do not run |
+| smoke, sanitizer | the calibrated value of D2c | no result files (`smoke.py:33`, `sanitizer.py:12`) | no: the result recorders do not run |
+
+An ini that sets `record-eventlog = true` is the one difference of a statistical run that has an
+effect on INET code: the eventlog calls `str()` of INET objects.
+
+## 4. Design
+
+### 4.1 The selection of single runs (`select.py`)
+
+- `select_tests()` keeps, in `TestSelection`, the reasons of each run index (`run_reasons`) and the
+  reasons that select all runs: the reasons of `side.everything`, the environment
+  (`get_environment_differences`), and the runs that did not end normally
+  (`test_map.get_abnormal_runs()`, which already goes into `run_reasons`).
+- A new method `TestSelection.get_run_reasons(run_key)` returns the reasons of the run with this
+  key, all reasons for a key that the map does not hold, or an empty list.
+- These rules do not apply to a simulation, because they are about the test harness: E1 to E6
+  (expected results and baselines), H2, H3 and H4 (project Python, chart code, compiled test
+  files), H6 (CI files) and the probes. The `add_kind` and `add_test` reasons are not in
+  `run_reasons`, so the run-level result leaves them out with no extra code.
+
+### 4.2 From a simulation task to a map run
+
+`select_simulation_tasks(multiple_simulation_tasks, test_selection, kinds=("chart", "statistical"))`:
+
+- The key of a task is `get_test_map_run_key(kind, task)` for each kind of `kinds`, in order. The
+  limit is the `-t` value of the task, else `simulation_config.sim_time_limit`. The first key that
+  the map holds decides.
+- A `-t` that differs from the ini value, or a run number that the map holds as an iteration filter,
+  gives a key that the map does not hold. Such a task is selected with no special code.
+
+### 4.3 Tasks that are always selected
+
+- A task with a CPU time limit (`-T`, or `cpu-time-limit` in the ini): its stop point is not
+  deterministic. A map run that a CPU time limit stopped has `normal_end` false and is already
+  selected.
+- A task with a user interface other than Cmdenv (`-u Qtenv`).
+- A task whose config turns on the eventlog. The config discovery (`simulation/project.py:975-1031`)
+  reads `sim-time-limit` and `cpu-time-limit` with the inheritance of the sections; it reads
+  `record-eventlog` in the same way.
+- A call from Python with `append_args` or extra ini entries: all tasks. The command line has no
+  option for them.
+
+### 4.4 The run command
+
+- `run_simulations(changes=None, test_map=None, ignore_environment=False, **kwargs)` gets the tasks,
+  calls `get_test_selection_for_run()` with the kinds of 4.2, filters the tasks with
+  `select_simulation_tasks()`, and sets the split weights from the map (`set_split_weights`).
+- The log gives "Selected N of M simulations for the changes ..." and, with `-l INFO`, the reason of
+  each selected simulation, as `select_test_tasks()` does.
+- `--sample` is not for simulations: `run_tasks_main` removes it already.
+
+### 4.5 The map
+
+The CI maps hold one kind each (`test-map-statistical`, `test-map-chart`). A selection reads one map.
+With the statistical map, the chart keys are not in it, and the reverse. A local map can hold both
+kinds: `opp_update_test_map --kind statistical --kind chart`. The weekly map of
+`inet-framework/coverage` holds all kinds, but it is usually too old.
+
+## 5. Limits
+
+- A skip means "the same result as at the base of `--changes`". The base must be the commit of the
+  result files that the user has. opp_repl cannot check that the files on disk come from that commit.
+- A simulation that no chart or statistical run covers always runs.
+- The coarse rules of the test selection apply also here, for example R6 for a new `#include`
+  outside the function bodies.
+
+## 6. Steps
+
+- [ ] **0. An INET tree that builds.** The tests of step 4 need config discovery, and config
+  discovery builds INET. On 2026-12-05 inet-master had a mix of generated message files: 212 `_m.h`
+  files of omnetpp 6.4 and 33 of omnetpp-6.x (6.5), so it did not build with either omnetpp. Use a
+  new worktree, or `make MODE=release clean` in inet-master with omnetpp-6.x.
+- [ ] **1. The run-level result.** `TestSelection` keeps the run reasons; add
+  `get_run_reasons(run_key)`. Self test in `test/self/test_selection.py`: a change of a function
+  selects the runs that ran it, a key that the map does not hold is selected, an E2 reason does not
+  select a run.
+- [ ] **2. `select_simulation_tasks()`.** The key of 4.2 and the cases of 4.3, with `record-eventlog`
+  in the config discovery. Self tests for each case of 4.3 and for the `-t` mismatch.
+- [ ] **3. `run_simulations`.** The parameters of 4.4. Check from the command line in INET with the
+  statistical map of CI:
+  `opp_run_simulations --changes worktree --test-map coverage/test-map/map --ignore-environment`,
+  with the change of `UdpSink::processPacket` that selected 155 of 944 statistical tests.
+- [ ] **4. Measure in INET.** The number of simulation tasks, and the number that a chart or a
+  statistical run covers. Write the numbers into this plan.
+- [ ] **5. Documents.** A section in `doc/test_map.md`. The colleague message and the Claude doc
+  "Test map commands of opp_repl" say that `opp_run_simulations` does not use the selection yet;
+  change them.
+- [ ] **6. Optional: `opp_select_tests --kind simulation`.** It lists the selected simulations
+  without a run.
+
+## 7. Decisions
+
+- **D1 (proposed).** Only chart and statistical runs stand for a simulation (section 3).
+- **D2 (proposed).** One map for each selection, as for the tests. A second `--test-map` comes only
+  if the measurement of step 4 shows that one kind covers too few simulations.
+- **D3 (proposed).** `-u Qtenv` with `--changes` selects all tasks and gives a warning.
+- **D4 (proposed).** No check of the result files on disk (section 5). The documentation tells the
+  user to give the commit of the result files as the base.
