@@ -149,12 +149,48 @@ kinds: `opp_update_test_map --kind statistical --kind chart`. The weekly map of
   - The ini parser of the config discovery does not follow `include` lines. A `record-eventlog` in
     an included file is not seen (section 5).
   - A reason for a simulation without a map run has the rule `4.3`, after the section of this plan.
-- [ ] **3. `run_simulations`.** The parameters of 4.4. Check from the command line in INET with the
+- [x] **3. `run_simulations`.** The parameters of 4.4. Check from the command line in INET with the
   statistical map of CI:
   `opp_run_simulations --changes worktree --test-map coverage/test-map/map --ignore-environment`,
   with the change of `UdpSink::processPacket` that selected 155 of 944 statistical tests.
-- [ ] **4. Measure in INET.** The number of simulation tasks, and the number that a chart or a
+  Done: `run_simulations(changes, test_map, ignore_environment, **kwargs)`; `run_tasks_main` now
+  keeps the three options for `opp_run_simulations`. The check in the INET worktree at the map
+  commit 50d7d3655e, with the statistical map of that commit (944 runs):
+  - Without a change: "Selected 17771 of 18695 simulations". The 924 skipped simulations are the
+    ones with a statistical run.
+  - With `numReceived += 1` in `UdpSink::processPacket`: 17926 of 18695, that is 155 more, the
+    same 155 runs as `opp_select_tests`.
+  - A real run of `--filter examples/inet/tunnel` ran `UDPApp` (R2 at `UdpSink.cc` line 152 in the
+    DEBUG log) and skipped `TcpApp`. With `-T 100s`, both ran.
+  - `--test-map` without `--changes` does nothing for simulations; the help of the option says
+    "for --changes". The test commands use such a map for the split weights only.
+- [x] **4. Measure in INET.** The number of simulation tasks, and the number that a chart or a
   statistical run covers. Write the numbers into this plan.
+  Done, at 50d7d3655e with the CI maps of that commit, release mode, the default features:
+
+  | Map | Runs | Simulations with a run | Part of 18695 |
+  |---|---|---|---|
+  | statistical | 944 | 924 | 4.9 % |
+  | chart | 4751 | 4751 | 25.4 % |
+  | both (no tool for it, D2) | | 5568 | 29.8 % |
+
+  | Folder | Simulations | With a run of either map |
+  |---|---|---|
+  | `examples/wireless` | 10898 | 0.8 % |
+  | `showcases/wireless` | 4616 | 100 % |
+  | `examples/ethernet` | 1638 | 2.0 % |
+  | `examples/inet` | 319 | 35.7 % |
+  | all others | 1224 | 58.3 % |
+
+  Facts found:
+  - The parameter studies of `examples/wireless` and `examples/ethernet` hold most simulations,
+    and the tests run few of their runs. Such simulations always run.
+  - The 20 statistical runs without a simulation are in the folders of the features that are off
+    here: `showcases/visualizer/osg`, `examples/voipstream` and `tests/validation/tsn`. All keys of
+    the other runs agree with the keys of the simulations.
+  - The chart map covers 5 times more simulations than the statistical map. Of the 924
+    simulations of the statistical map, 107 are also in the chart map. A second map adds 817
+    simulations (4.4 %); decision D2 stays.
 - [ ] **5. Documents.** A section in `doc/test_map.md`. The colleague message and the Claude doc
   "Test map commands of opp_repl" say that `opp_run_simulations` does not use the selection yet;
   change them.
@@ -165,7 +201,9 @@ kinds: `opp_update_test_map --kind statistical --kind chart`. The weekly map of
 
 - **D1 (proposed).** Only chart and statistical runs stand for a simulation (section 3).
 - **D2 (proposed).** One map for each selection, as for the tests. A second `--test-map` comes only
-  if the measurement of step 4 shows that one kind covers too few simulations.
+  if the measurement of step 4 shows that one kind covers too few simulations. Step 4: the chart
+  map alone covers 25.4 %, both maps 29.8 %. The documentation names the chart map for
+  `opp_run_simulations`.
 - **D3 (proposed).** `-u Qtenv` with `--changes` selects all tasks and gives a warning.
 - **D4 (proposed).** No check of the result files on disk (section 5). The documentation tells the
   user to give the commit of the result files as the base.

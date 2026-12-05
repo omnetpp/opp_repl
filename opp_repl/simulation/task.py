@@ -873,13 +873,26 @@ def get_simulation_task(**kwargs):
     return multiple_simulation_tasks.tasks[0]
 get_simulation_task.__signature__ = combine_signatures(get_simulation_task, get_simulation_tasks)
 
-def run_simulations(**kwargs):
+def run_simulations(changes=None, test_map=None, ignore_environment=False, **kwargs):
     """
     Runs one or more simulations that match the provided filter criteria. The simulations can be run sequentially or
     concurrently on a single computer or on an SSH cluster. Besides, the simulations can be run as separate processes
     and also in the same Python process loading the required libraries.
 
     Parameters:
+        changes (string or None):
+            Runs only the simulations whose results these changes can change: ``worktree``, a commit, a range or a patch
+            file, as for the tests. A simulation is skipped only if a chart or statistical run of the test map has its
+            key and the selection does not give that run (see
+            :py:func:`select_simulation_tasks <opp_repl.test.test_map.select.select_simulation_tasks>`).
+
+        test_map (string or None):
+            The folder of the test map for *changes*. The default is ``coverage/test-map/map`` in the project root.
+
+        ignore_environment (bool):
+            With *changes*: gives a warning instead of a selection of all simulations when the environment differs from
+            the map.
+
         kwargs (dict):
             Additional parameters are inherited from the :py:func:`get_simulation_tasks` function and also from the
             :py:meth:`MultipleSimulationTasks.run` method.
@@ -889,6 +902,11 @@ def run_simulations(**kwargs):
         of running one simulation.
     """
     multiple_simulation_tasks = get_simulation_tasks(**kwargs)
+    if changes:
+        from opp_repl.test.test_map.select import SIMULATION_RUN_KINDS, get_test_selection_for_run, select_simulation_tasks
+        simulation_project = kwargs.get("simulation_project") or get_default_simulation_project()
+        test_selection = get_test_selection_for_run(simulation_project, changes, test_map=test_map, ignore_environment=ignore_environment, kinds=list(SIMULATION_RUN_KINDS), what="simulations")
+        select_simulation_tasks(multiple_simulation_tasks, test_selection, extra_args=bool(kwargs.get("append_args") or kwargs.get("prepend_args")))
     return multiple_simulation_tasks.run(**kwargs)
 run_simulations.__signature__ = combine_signatures(run_simulations, get_simulation_tasks, MultipleSimulationTasks.run)
 

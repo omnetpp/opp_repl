@@ -867,6 +867,31 @@ class SelectionTestCase(unittest.TestCase):
         self.assertEqual([task.split_weight for task in tasks], [3.0, 5.0, 4.0, 4.0])
         self.assertEqual(multiple_simulation_tasks.split_total_weight, 16.0)
 
+    def test_run_simulations_runs_only_the_selected_simulations(self):
+        from opp_repl.simulation import task as task_module
+        self.set_run_keys("statistical")
+        _, selection = self.select_runs({"src/a.cc": SOURCES["src/a.cc"].replace("return 1;", "return 5;")})
+        calls = []
+        def get_test_selection_for_run(simulation_project, changes, **kwargs):
+            calls.append((changes, kwargs))
+            return selection
+        def run(tasks, **kwargs):
+            calls.append(sorted(kwargs))
+            return [task.simulation_config.config for task in tasks.tasks]
+        def get_simulation_tasks(**kwargs):
+            tasks = types.SimpleNamespace(tasks=[self.simulation_task(config) for config in ("One", "Two")])
+            tasks.run = lambda **kwargs: run(tasks, **kwargs)
+            return tasks
+        with unittest.mock.patch.object(task_module, "get_simulation_tasks", get_simulation_tasks), \
+             unittest.mock.patch("opp_repl.test.test_map.select.get_test_selection_for_run", get_test_selection_for_run):
+            self.assertEqual(task_module.run_simulations(simulation_project="P", changes="worktree", test_map="M"), ["One"])
+            self.assertEqual(calls, [("worktree", {"test_map": "M", "ignore_environment": False, "kinds": ["chart", "statistical"], "what": "simulations"}), ["simulation_project"]])
+            # extra arguments of Python select all simulations; without changes, no selection
+            self.assertEqual(task_module.run_simulations(simulation_project="P", changes="worktree", append_args=["--x"]), ["One", "Two"])
+            del calls[:]
+            self.assertEqual(task_module.run_simulations(simulation_project="P"), ["One", "Two"])
+            self.assertEqual(calls, [["simulation_project"]])
+
     def test_the_config_discovery_reads_the_eventlog_of_the_ini_file(self):
         from opp_repl.simulation.project import SimulationProject
         write_files(self.root, {"examples/eventlog.ini": "[General]\nnetwork = N\nrecord-eventlog = true\n[Config A]\n[Config B]\nrecord-eventlog = false\n"
