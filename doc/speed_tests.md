@@ -12,14 +12,46 @@ counters.  This requires:
 
 - **Linux** — hardware performance counters are accessed via the
   `perf_event_open` system call, which is Linux-specific.
+- **A CPU with counters** — a virtual machine has the counters only if its
+  hypervisor gives it a virtual performance monitoring unit.  The runners of
+  GitHub do not have them.
 - **`perf_event_paranoid` sysctl** — the kernel must allow unprivileged access
   to performance counters.  Check the current setting with
-  `cat /proc/sys/kernel/perf_event_paranoid`; a value of `1` or lower is
-  needed.  To lower it temporarily: `sudo sysctl kernel.perf_event_paranoid=1`.
+  `cat /proc/sys/kernel/perf_event_paranoid`; a value of `2` or lower is
+  needed, because the measurement counts only user-space instructions (see
+  `man perf_event_open`).  Some distributions, for example Ubuntu, have a higher
+  default.  To lower it temporarily: `sudo sysctl kernel.perf_event_paranoid=1`.
+- **The INET library** — the `--measure-cpu-usage=true` simulation flag, which
+  speed tests set automatically, is an option of the INET Framework
+  (`SimulationCpuUsageMeasurer`), not of OMNeT++.  A project that does not load
+  INET must register the option itself, and print the line
+  `Simulation CPU usage: elapsedTime = ..., numCycles = ..., numInstructions = ...`.
 - **OMNeT++ `profile` build mode** — the project must be buildable in
-  `profile` mode.  The `--measure-cpu-usage=true` simulation flag, which speed
-  tests set automatically, enables the counter collection inside the OMNeT++
-  runtime.
+  `profile` mode, the default of the speed tests.  Another mode can be selected
+  with the `mode` parameter; the baseline must come from the same mode.
+
+If the counters are not available, each simulation stops with the error
+`Cannot open cycles counter`.
+
+### Containers
+
+A container uses the kernel of its host, so two settings are necessary outside
+the container:
+
+- **On the host**: set `perf_event_paranoid`.  `/proc/sys` is read-only in the
+  container.
+- **At the start of the container**: permit the `perf_event_open` system call.
+  The default seccomp profile blocks it.
+
+The safest way is a copy of the default seccomp profile that also permits
+`perf_event_open`:
+
+```bash
+podman run --security-opt seccomp=seccomp-perf.json ...
+```
+
+With rootless podman, `--security-opt seccomp=unconfined` also works, but it
+permits all system calls, and `--cap-add=PERFMON` alone does not work.
 
 ## Python API
 
@@ -110,4 +142,111 @@ After direct modifications, call `store.write()` to persist the changes.
 ```bash
 opp_update_speed_test_results --load "/home/user/workspace/inet/inet.opp" -p inet
 opp_run_speed_tests --load "/home/user/workspace/inet/inet.opp" -p inet
+```
+
+## Repeatable Measurements
+
+It is difficult to make speed measurements that are repeatable.  Before you
+optimize, make sure that the measurement gives the same result again.  If it
+does not, you cannot know if an optimization is right or wrong.
+
+### The number of instructions, the cycles and the CPU time
+
+The speed store has three numbers for each simulation.  They are not equally
+repeatable.  Two measurements of the 212 showcase simulations of INET, in
+release mode, with 32 simulations at the same time on 32 CPUs, and without any
+of the settings below, gave these differences:
+
+| Number | Median | Largest | Simulations with more than 10 % |
+|---|---|---|---|
+| CPU instructions | 0.000 % | 0.07 % | 0 |
+| CPU cycles | 5.6 % | 54 % | 58 |
+| CPU time | 5.5 % | 52 % | 62 |
+
+Therefore the speed tests compare only the number of instructions.  This number
+does not depend on the load, the frequency or the temperature of the CPU.  But
+it also does not show everything: a change that causes more cache misses makes
+the simulation slower, and the number of instructions stays the same.  Use the
+cycles or the CPU time to see such an effect, with the rules for them below.
+
+### Rules for each measurement
+
+1. **Fix the environment.**  Use the same hardware and software for the
+   baseline and for the test.  Change only one thing at a time, and compare the
+   results.  A different compiler, C++ library or OMNeT++ version changes the
+   number of instructions.
+2. **Use the correct compiler optimization.**  The flags have a very large
+   effect on the speed.  Code with `-O0` is several times slower than code with
+   `-O3`.
+3. **Measure only the target part.**  The standard `time` utility measures the
+   complete process, with the startup and the load of the NED files.  The speed
+   tests measure from the network initialization to the end of the network
+   finish.
+4. **Disable all output.**  The standard output and the result files make a
+   simulation much slower, and usually they are not the target of the
+   measurement.  The speed tests disable both.
+5. **Disable unnecessary features and self checks.**  A feature can link more
+   libraries, and these can have an effect on the speed.  For example, a program
+   that uses threads uses atomic operations for the reference counter of
+   `std::shared_ptr`.
+
+### Rules for the CPU time and the cycles
+
+These rules are not necessary for the number of instructions.
+
+1. **Measure the CPU time, not the wall clock time.**  The wall clock time also
+   depends on the other work of the operating system.  The CPU time has two
+   parts: the user time, and the system time in the kernel.
+2. **Calculate the mean.**  Repeat the same simulation several times, ignore the
+   outliers, and calculate the mean of the others.
+3. **Increase the process priority.**  This decreases the number of context
+   switches.  The speed tests start the simulations with `nice -n -10`.  Without
+   the right to do this, `nice` prints a warning, and the simulation runs with
+   the normal priority.
+4. **Use one CPU.**  Simulations that run at the same time share the caches, the
+   memory and the power of the processor.  Run the tests with `--no-concurrent`.
+5. **Set the CPU affinity.**  Bind the process to one CPU, for example with
+   `taskset -c 0`.
+6. **Isolate the CPUs.**  Reserve CPUs for the measurement with the kernel
+   parameters, for example in the GRUB configuration:
+   `GRUB_CMDLINE_LINUX="isolcpus=14,15 nohz_full=14,15 rcu_nocbs=14,15"`.
+7. **Disable the frequency scaling and the power management.**  On an Intel CPU,
+   for example:
+
+   ```bash
+   sudo pstate-frequency -S --turbo off  # turn off the turbo frequencies
+   sudo pstate-frequency -S --min 100    # set the CPUs to 100 % of the base frequency
+   sudo pstate-frequency -S --max 100
+   pstate-frequency -G                   # check the settings
+   cpufreq-info                          # check the actual frequencies of the CPUs
+   ```
+8. **Prevent thermal throttling.**  Monitor the CPU temperature and use enough
+   cooling.
+9. **Minimize the interrupts.**  An interrupt or a context switch also clears
+   parts of the CPU caches, and this increases the CPU time.  A real-time kernel
+   can make the scheduling more deterministic.
+10. **Warm up the caches.**  Do a first run and do not count it.
+11. **Know the resolution of the clock.**  A short simulation needs a clock with
+    a high resolution, for example
+    `clock_gettime(CLOCK_PROCESS_CPUTIME_ID, ...)`, which the measurement uses.
+
+### Tools and files
+
+These command-line tools help to examine a measurement: `time`, `perf` (context
+switches, CPU migrations, cycles, instructions), `taskset`, `mpstat`, `lscpu`
+and `cpufreq-info`.
+
+These files show the settings of the system:
+
+```bash
+cat /proc/cmdline
+cat /proc/interrupts
+cat /proc/irq/*/smp_affinity
+grep Cpus_allowed_list /proc/self/status
+cat /proc/sys/kernel/perf_event_paranoid
+cat /sys/devices/system/cpu/smt/control
+cat /sys/devices/system/cpu/intel_pstate/no_turbo
+cat /sys/devices/system/cpu/cpu14/cpufreq/scaling_max_freq
+cat /sys/devices/system/cpu/cpu14/cpufreq/scaling_cur_freq
+cat /sys/devices/system/cpu/cpu14/cpufreq/scaling_governor
 ```
