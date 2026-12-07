@@ -150,6 +150,10 @@ opp_update_speed_test_results --load "/home/user/workspace/inet/inet.opp" -p ine
 opp_run_speed_tests --load "/home/user/workspace/inet/inet.opp" -p inet
 ```
 
+With `--result-file results.json`, the test also writes the measured and the
+stored number of instructions of each run, as `num_cpu_instructions` and
+`expected_num_cpu_instructions`.
+
 ## Repeatable Measurements
 
 It is difficult to make speed measurements that are repeatable.  Before you

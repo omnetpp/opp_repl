@@ -25,6 +25,10 @@ class SpeedTestTaskResult(SimulationTestTaskResult):
         expected_num_cpu_instructions (int): Baseline CPU instruction count.
     """
 
+    # a failed simulation, a dry run or a cancel gives no measurement
+    num_cpu_instructions = None
+    expected_num_cpu_instructions = None
+
     def _compute_verdict(self, max_relative_error=0.1):
         """Compute result and reason from stored instruction counts."""
         if (self.num_cpu_instructions - self.expected_num_cpu_instructions) / self.expected_num_cpu_instructions > max_relative_error:
@@ -56,6 +60,9 @@ class SpeedTestTaskResult(SimulationTestTaskResult):
         new_result._compute_verdict(max_relative_error)
         return new_result
 
+    def to_dict(self):
+        return dict(super().to_dict(), num_cpu_instructions=self.num_cpu_instructions, expected_num_cpu_instructions=self.expected_num_cpu_instructions)
+
 class SpeedTestTask(SimulationTestTask):
     def __init__(self, expected_num_cpu_instructions=None, max_relative_error=0.1, task_result_class=SpeedTestTaskResult, **kwargs):
         super().__init__(task_result_class=task_result_class, **kwargs)
@@ -64,11 +71,13 @@ class SpeedTestTask(SimulationTestTask):
 
     def check_simulation_task_result(self, simulation_task_result, **kwargs):
         if self.expected_num_cpu_instructions is None:
-            return self.task_result_class(task=self, simulation_task_result=simulation_task_result, result="ERROR", reason="Stored speed measurement is not found")
-        task_result = self.task_result_class(task=self, simulation_task_result=simulation_task_result, expected_result="PASS")
-        task_result.num_cpu_instructions = simulation_task_result.num_cpu_instructions
-        task_result.expected_num_cpu_instructions = self.expected_num_cpu_instructions
-        task_result._compute_verdict(self.max_relative_error)
+            task_result = self.task_result_class(task=self, simulation_task_result=simulation_task_result, result="ERROR", reason="Stored speed measurement is not found")
+            task_result.num_cpu_instructions = simulation_task_result.num_cpu_instructions
+        else:
+            task_result = self.task_result_class(task=self, simulation_task_result=simulation_task_result, expected_result="PASS")
+            task_result.num_cpu_instructions = simulation_task_result.num_cpu_instructions
+            task_result.expected_num_cpu_instructions = self.expected_num_cpu_instructions
+            task_result._compute_verdict(self.max_relative_error)
         return task_result
 
     def run_protected(self, **kwargs):

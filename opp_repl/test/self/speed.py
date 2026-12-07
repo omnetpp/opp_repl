@@ -37,6 +37,20 @@ class SpeedTestTestCase(unittest.TestCase):
         self.assertFalse(test_result.expected)
         self.assertEqual(test_result.reason, "Stored speed measurement is not found")
 
+    def test_the_result_file_has_the_numbers(self):
+        simulation_task = types.SimpleNamespace(get_parameters_string=lambda **kwargs: "a")
+        def to_dict(expected_num_cpu_instructions, **kwargs):
+            test_task = speed_task.SpeedTestTask(simulation_task=simulation_task, expected_num_cpu_instructions=expected_num_cpu_instructions)
+            if kwargs:
+                test_result = test_task.task_result_class(task=test_task, **kwargs)
+            else:
+                test_result = test_task.check_simulation_task_result(_make_simulation_task_result(1050))
+            result = test_result.to_dict()
+            return result["result"], result["num_cpu_instructions"], result["expected_num_cpu_instructions"]
+        self.assertEqual(to_dict(1000), ("PASS", 1050, 1000))
+        self.assertEqual(to_dict(None), ("ERROR", 1050, None))
+        self.assertEqual(to_dict(1000, result="ERROR", error_message="simulation exited with error"), ("ERROR", None, None))
+
 class SpeedUpdateTestCase(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
