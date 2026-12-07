@@ -63,6 +63,8 @@ class SpeedTestTask(SimulationTestTask):
         self.max_relative_error = max_relative_error
 
     def check_simulation_task_result(self, simulation_task_result, **kwargs):
+        if self.expected_num_cpu_instructions is None:
+            return self.task_result_class(task=self, simulation_task_result=simulation_task_result, result="ERROR", reason="Stored speed measurement is not found")
         task_result = self.task_result_class(task=self, simulation_task_result=simulation_task_result, expected_result="PASS")
         task_result.num_cpu_instructions = simulation_task_result.num_cpu_instructions
         task_result.expected_num_cpu_instructions = self.expected_num_cpu_instructions
@@ -80,7 +82,7 @@ def get_speed_test_tasks(mode="profile", run_number=None, baseline_simulation_pr
     tasks = []
     for simulation_task in multiple_simulation_tasks.tasks:
         simulation_config = simulation_task.simulation_config
-        expected_num_cpu_instructions = speed_measurement_store.get_num_cpu_instructions(working_directory=simulation_config.working_directory, ini_file=simulation_config.ini_file, config=simulation_config.config, run_number=simulation_task.run_number)
+        expected_num_cpu_instructions = speed_measurement_store.find_num_cpu_instructions(working_directory=simulation_config.working_directory, ini_file=simulation_config.ini_file, config=simulation_config.config, run_number=simulation_task.run_number)
         tasks.append(SpeedTestTask(simulation_task=simulation_task, expected_num_cpu_instructions=expected_num_cpu_instructions, **dict(kwargs, simulation_project=simulation_project, mode=mode)))
     return MultipleSimulationTestTasks(tasks=tasks, **dict(kwargs, simulation_project=simulation_project, mode=mode))
 get_speed_test_tasks.__signature__ = combine_signatures(get_speed_test_tasks, get_simulation_tasks)
