@@ -116,8 +116,15 @@ include guard makes the new line empty.
     a push of `github_ci`.
 - [x] **5. Documents.** `doc/test_map.md` (the build tables, the layout of the map, R6). R6 v4 in
   section 5.1 and in the steps of `test-selection.md`.
-- [ ] **6. After the push.** The Limits line of the Claude doc "Test map commands of opp_repl" and
+- [x] **6. After the push.** The Limits line of the Claude doc "Test map commands of opp_repl" and
   of the chat message for the colleagues, when a full map of CI has `system-includes.json`.
+  Done on 2026-12-07. `main` and `github_ci` were pushed on 2026-12-05 (6f4ea05). The scheduled full
+  maps of 2026-12-06 (statistical run 47641103055 and chart run 47645213710, INET 7711e0784a) and the
+  weekly map (run 47710819954, INET f3fad51f97) have the table: 1760 translation units, 784 headers
+  outside the project, 4927 names, 959 KB. The newest maps of the other kinds (fingerprint, protocol,
+  module, packet, queueing, unit; INET f3fad51f97) have it too. In these three full maps,
+  `UdpSink.cc` and `TcpConnectionUtil.cc` include `<limits>`, but not `<regex>` and `<stdlib.h>`, as
+  in step 4.
 
 ## 5. Decisions
 
