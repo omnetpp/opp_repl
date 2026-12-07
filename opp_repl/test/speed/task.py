@@ -117,12 +117,9 @@ class MultipleSpeedUpdateTasks(MultipleSimulationUpdateTasks):
         self.kwargs = kwargs
         self.multiple_simulation_tasks = multiple_simulation_tasks
 
-    def run(self, simulation_project=None, build=None, **kwargs):
-        simulation_project = simulation_project or self.multiple_simulation_tasks.simulation_project
-        if build if build is not None else get_default_build_argument():
-            simulation_project.build(mode="profile")
+    def run(self, **kwargs):
         multiple_speed_update_results = super().run(**kwargs)
-        speed_measurement_store = get_speed_measurement_store(simulation_project)
+        speed_measurement_store = get_speed_measurement_store(self.simulation_project)
         for speed_update_result in multiple_speed_update_results.results:
             simulation_task_result = speed_update_result.simulation_task_result
             speed_update_task = speed_update_result.task
@@ -176,10 +173,11 @@ def get_update_speed_results_tasks(mode="profile", run_number=0, **kwargs):
     for simulation_task in multiple_simulation_tasks.tasks:
         update_task = SpeedUpdateTask(simulation_task=simulation_task, **kwargs)
         update_tasks.append(update_task)
-    return MultipleSpeedUpdateTasks(multiple_simulation_tasks, tasks=update_tasks, **kwargs)
+    return MultipleSpeedUpdateTasks(multiple_simulation_tasks, tasks=update_tasks, **dict(kwargs, simulation_project=multiple_simulation_tasks.simulation_project, mode=mode))
 get_update_speed_results_tasks.__signature__ = combine_signatures(get_update_speed_results_tasks, get_simulation_tasks)
 
 def update_speed_test_results(**kwargs):
+    kwargs = apply_project_test_defaults("speed", kwargs)
     multiple_speed_update_tasks = get_update_speed_results_tasks(**kwargs)
     return multiple_speed_update_tasks.run(**kwargs)
 update_speed_test_results.__signature__ = combine_signatures(update_speed_test_results, get_update_speed_results_tasks)

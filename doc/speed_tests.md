@@ -65,7 +65,9 @@ update_speed_test_results(simulation_project=inet_project)
 
 The update runs every matching simulation in `profile` mode at elevated
 priority (`nice -10`) with all recording disabled, then stores the measured
-values in the speed store.
+values in the speed store.  A project can select another mode for the test and
+the update in the `.opp` file:
+`test_parameters={"speed": {"defaults": {"mode": "release"}}}`.
 
 ### Running speed tests
 
@@ -83,7 +85,7 @@ run_speed_tests(simulation_project=inet_project,
 in `r.results` is a `SimulationTestTaskResult` with:
 
 - **`result`** — `"PASS"`, `"FAIL"`, `"SKIP"`, `"ERROR"`, or `"CANCEL"`
-- **`reason`** — on `FAIL`, explains whether the instruction count was too large or too small relative to the baseline
+- **`reason`** — on `FAIL`, explains whether the instruction count was too large or too small relative to the baseline; on `ERROR`, for example that the store has no measurement of the run
 
 A test **fails** when the relative difference between the measured and the
 stored CPU instruction count exceeds the threshold (default 10 %):
@@ -105,9 +107,13 @@ r.get_fail_results().rerun()
 Each `SpeedUpdateTaskResult` carries:
 
 - **`result`** — one of:
-  - `"KEEP"` — the new measurement is within 10 % of the stored value
+  - `"KEEP"` — the new measurement is within 10 % of the stored value, and the stored entry does not change
   - `"INSERT"` — no previous entry existed; a new baseline was stored
   - `"UPDATE"` — the stored value was replaced because the difference exceeded the threshold
+  - `"ERROR"` — the simulation failed, and the stored entry does not change
+
+To record all values again, for example after a change of the compiler, remove
+the entries of the store before the update.
 
 ### The speed measurement store
 

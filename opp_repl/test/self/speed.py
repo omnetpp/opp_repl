@@ -90,3 +90,20 @@ class SpeedUpdateTestCase(unittest.TestCase):
         update_result, entries = self.update(_make_simulation_task_result(2000), sim_time_limit="2s")
         self.assertEqual(update_result.result, "UPDATE")
         self.assertEqual([(entry["sim_time_limit"], entry["num_cpu_instructions"]) for entry in entries], [("2s", 2000)])
+
+    def test_the_update_builds_the_mode_of_the_simulations(self):
+        builds = []
+        self.simulation_project.build = lambda **kwargs: builds.append(kwargs["mode"])
+        get_simulation_tasks = speed_task.get_simulation_tasks
+        self.addCleanup(setattr, speed_task, "get_simulation_tasks", get_simulation_tasks)
+        modes = []
+        def get_simulation_tasks_stub(mode=None, **kwargs):
+            modes.append(mode)
+            return types.SimpleNamespace(simulation_project=self.simulation_project, tasks=[])
+        speed_task.get_simulation_tasks = get_simulation_tasks_stub
+        # the project selects release mode for its speed tests, and an argument has priority
+        self.simulation_project.test_parameters = {"speed": {"defaults": {"mode": "release"}}}
+        speed_task.update_speed_test_results(simulation_project=self.simulation_project, build=True)
+        speed_task.update_speed_test_results(simulation_project=self.simulation_project, build=True, mode="profile")
+        self.assertEqual(modes, ["release", "profile"])
+        self.assertEqual(builds, ["release", "profile"])
