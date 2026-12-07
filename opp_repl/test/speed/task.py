@@ -101,13 +101,11 @@ class SpeedUpdateTask(SimulationUpdateTask):
         self.kwargs = kwargs
 
     def run_protected(self, **kwargs):
+        return super().run_protected(nice=-10, append_args=_speed_test_append_args, **kwargs)
+
+    def check_simulation_task_result(self, simulation_task_result, **kwargs):
         simulation_config = self.simulation_task.simulation_config
-        simulation_project = simulation_config.simulation_project
-        start_time = time.time()
-        simulation_task_result = self.simulation_task.run_protected(nice=-10, append_args=_speed_test_append_args, **kwargs)
-        end_time = time.time()
-        simulation_task_result.elapsed_wall_time = end_time - start_time
-        speed_measurement_store = get_speed_measurement_store(simulation_project)
+        speed_measurement_store = get_speed_measurement_store(simulation_config.simulation_project)
         expected_num_cpu_instructions = speed_measurement_store.find_num_cpu_instructions(working_directory=simulation_config.working_directory, ini_file=simulation_config.ini_file, config=simulation_config.config, run_number=self.simulation_task.run_number)
         return SpeedUpdateTaskResult(task=self, simulation_task_result=simulation_task_result, expected_num_cpu_instructions=expected_num_cpu_instructions, num_cpu_instructions=simulation_task_result.num_cpu_instructions)
 
@@ -130,8 +128,8 @@ class MultipleSpeedUpdateTasks(MultipleSimulationUpdateTasks):
             speed_update_task = speed_update_result.task
             simulation_task = speed_update_task.simulation_task
             simulation_config = simulation_task.simulation_config
-            # a dry run, a cancel or an exception gives no simulation result
-            if simulation_task_result and simulation_task_result.elapsed_wall_time:
+            # a failed simulation, a dry run, a cancel or an exception gives no measurement
+            if speed_update_result.result in ("KEEP", "INSERT", "UPDATE"):
                 speed_measurement_store.update_entry(elapsed_wall_time=simulation_task_result.elapsed_wall_time, elapsed_cpu_time=simulation_task_result.elapsed_cpu_time, num_cpu_cycles=simulation_task_result.num_cpu_cycles, num_cpu_instructions=simulation_task_result.num_cpu_instructions,
                                                      test_result="PASS", sim_time_limit=simulation_task.sim_time_limit,
                                                      working_directory=simulation_config.working_directory, ini_file=simulation_config.ini_file, config=simulation_config.config, run_number=simulation_task.run_number)

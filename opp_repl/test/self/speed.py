@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """
-Tests the verdict of the speed test.
+Tests the verdict of the speed test and what the speed update stores.
 
 The tests build and run no simulation: a stub takes the place of the run of the simulation task.
 """
 
 import importlib
+import io
+import json
+import os
+import tempfile
 import types
 import unittest
 
@@ -32,3 +36,42 @@ class SpeedTestTestCase(unittest.TestCase):
         self.assertEqual(test_result.result, "ERROR")
         self.assertFalse(test_result.expected)
         self.assertEqual(test_result.reason, "Stored speed measurement is not found")
+
+class SpeedUpdateTestCase(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.simulation_project = types.SimpleNamespace(speed_store="speed.json", get_full_path=lambda path: os.path.join(self.folder.name, path), get_name=lambda: "project")
+        # a SimpleNamespace has no hash, and the stores are in a dictionary
+        self.store = speed_task.SpeedMeasurementStore(self.simulation_project, self.simulation_project.get_full_path("speed.json"))
+        get_speed_measurement_store = speed_task.get_speed_measurement_store
+        self.addCleanup(setattr, speed_task, "get_speed_measurement_store", get_speed_measurement_store)
+        speed_task.get_speed_measurement_store = lambda simulation_project: self.store
+
+    def update(self, simulation_task_result, sim_time_limit="1s"):
+        """Runs the update of one run and returns its result and the entries of the written store."""
+        simulation_config = types.SimpleNamespace(simulation_project=self.simulation_project, working_directory="a", ini_file="omnetpp.ini", config="General", user_interface=None)
+        simulation_task = types.SimpleNamespace(simulation_config=simulation_config, run_number=0, sim_time_limit=sim_time_limit, user_interface="Cmdenv",
+                                                run_protected=lambda **kwargs: simulation_task_result, get_parameters_string=lambda **kwargs: "a", set_cancel=lambda cancel: None)
+        update_task = speed_task.SpeedUpdateTask(simulation_task=simulation_task)
+        update_tasks = speed_task.MultipleSpeedUpdateTasks(types.SimpleNamespace(simulation_project=self.simulation_project), tasks=[update_task], simulation_project=self.simulation_project, build=False, concurrent=False)
+        update_results = update_tasks.run(build=False, output_stream=io.StringIO())
+        with open(self.store.file_name) as file:
+            return update_results.results[0], json.load(file)
+
+    def test_a_new_run_is_inserted(self):
+        update_result, entries = self.update(_make_simulation_task_result(1000))
+        self.assertEqual(update_result.result, "INSERT")
+        self.assertEqual([entry["num_cpu_instructions"] for entry in entries], [1000])
+
+    def test_a_failed_simulation_stores_nothing(self):
+        stderr = "<!> Error: Cannot open cycles counter: Operation not permitted -- in module (omnetpp::cModule) Network (id=1), during network initialization\n"
+        failed = SimulationTaskResult(result="ERROR", subprocess_result=types.SimpleNamespace(stdout="", stderr=stderr, returncode=1))
+        update_result, entries = self.update(failed)
+        self.assertEqual(update_result.result, "ERROR")
+        self.assertIn("Cannot open cycles counter", update_result.get_description())
+        self.assertEqual(entries, [])
+        self.update(_make_simulation_task_result(1000))
+        update_result, entries = self.update(failed)
+        self.assertEqual(update_result.result, "ERROR")
+        self.assertEqual([entry["num_cpu_instructions"] for entry in entries], [1000])
