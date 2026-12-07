@@ -128,11 +128,13 @@ class MultipleSpeedUpdateTasks(MultipleSimulationUpdateTasks):
             speed_update_task = speed_update_result.task
             simulation_task = speed_update_task.simulation_task
             simulation_config = simulation_task.simulation_config
-            # a failed simulation, a dry run, a cancel or an exception gives no measurement
-            if speed_update_result.result in ("KEEP", "INSERT", "UPDATE"):
-                speed_measurement_store.update_entry(elapsed_wall_time=simulation_task_result.elapsed_wall_time, elapsed_cpu_time=simulation_task_result.elapsed_cpu_time, num_cpu_cycles=simulation_task_result.num_cpu_cycles, num_cpu_instructions=simulation_task_result.num_cpu_instructions,
-                                                     test_result="PASS", sim_time_limit=simulation_task.sim_time_limit,
-                                                     working_directory=simulation_config.working_directory, ini_file=simulation_config.ini_file, config=simulation_config.config, run_number=simulation_task.run_number)
+            # KEEP keeps the entry; a failed simulation, a dry run, a cancel or an exception gives no measurement
+            if speed_update_result.result in ("INSERT", "UPDATE"):
+                run = dict(working_directory=simulation_config.working_directory, ini_file=simulation_config.ini_file, config=simulation_config.config, run_number=simulation_task.run_number)
+                # a run has one entry, also when its sim_time_limit changes
+                speed_measurement_store.remove_entries(**run)
+                speed_measurement_store.insert_entry(elapsed_wall_time=simulation_task_result.elapsed_wall_time, elapsed_cpu_time=simulation_task_result.elapsed_cpu_time, num_cpu_cycles=simulation_task_result.num_cpu_cycles, num_cpu_instructions=simulation_task_result.num_cpu_instructions,
+                                                     test_result="PASS", sim_time_limit=simulation_task.sim_time_limit, **run)
         speed_measurement_store.write()
         return multiple_speed_update_results
 

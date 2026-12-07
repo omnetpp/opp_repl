@@ -106,16 +106,6 @@ class SpeedMeasurementStore:
                                    "timestamp": time.time(),
                                    "itervars": itervars})
 
-    def update_entry(self, elapsed_wall_time=None, elapsed_cpu_time=None, num_cpu_cycles=None, num_cpu_instructions=None, **kwargs):
-        entry = self.find_entry(**kwargs)
-        if entry:
-            entry["elapsed_wall_time"] = elapsed_wall_time
-            entry["elapsed_cpu_time"] = elapsed_cpu_time
-            entry["num_cpu_cycles"] = num_cpu_cycles
-            entry["num_cpu_instructions"] = num_cpu_instructions
-        else:
-            self.insert_entry(elapsed_wall_time=elapsed_wall_time, elapsed_cpu_time=elapsed_cpu_time, num_cpu_cycles=num_cpu_cycles, num_cpu_instructions=num_cpu_instructions, **kwargs)
-
     def remove_entries(self, **kwargs):
         list(map(lambda element: self.entries.remove(element), self.filter_entries(**kwargs)))
 

@@ -75,3 +75,18 @@ class SpeedUpdateTestCase(unittest.TestCase):
         update_result, entries = self.update(failed)
         self.assertEqual(update_result.result, "ERROR")
         self.assertEqual([entry["num_cpu_instructions"] for entry in entries], [1000])
+
+    def test_an_update_changes_the_entry_only_above_the_limit(self):
+        self.update(_make_simulation_task_result(1000))
+        update_result, entries = self.update(_make_simulation_task_result(1050))
+        self.assertEqual(update_result.result, "KEEP")
+        self.assertEqual([entry["num_cpu_instructions"] for entry in entries], [1000])
+        update_result, entries = self.update(_make_simulation_task_result(1200))
+        self.assertEqual(update_result.result, "UPDATE")
+        self.assertEqual([entry["num_cpu_instructions"] for entry in entries], [1200])
+
+    def test_a_new_sim_time_limit_replaces_the_entry(self):
+        self.update(_make_simulation_task_result(1000), sim_time_limit=None)
+        update_result, entries = self.update(_make_simulation_task_result(2000), sim_time_limit="2s")
+        self.assertEqual(update_result.result, "UPDATE")
+        self.assertEqual([(entry["sim_time_limit"], entry["num_cpu_instructions"]) for entry in entries], [("2s", 2000)])
