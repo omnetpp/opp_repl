@@ -103,11 +103,12 @@ def run_speed_tests(**kwargs):
 run_speed_tests.__signature__ = combine_signatures(run_speed_tests, get_speed_test_tasks)
 
 class SpeedUpdateTask(SimulationUpdateTask):
-    def __init__(self, action="Updating speed", **kwargs):
+    def __init__(self, max_relative_error=0.1, action="Updating speed", **kwargs):
         super().__init__(action=action, **kwargs)
         self.locals = locals()
         self.locals.pop("self")
         self.kwargs = kwargs
+        self.max_relative_error = max_relative_error
 
     def run_protected(self, **kwargs):
         return super().run_protected(nice=-10, append_args=_speed_test_append_args, **kwargs)
@@ -116,7 +117,7 @@ class SpeedUpdateTask(SimulationUpdateTask):
         simulation_config = self.simulation_task.simulation_config
         speed_measurement_store = get_speed_measurement_store(simulation_config.simulation_project)
         expected_num_cpu_instructions = speed_measurement_store.find_num_cpu_instructions(working_directory=simulation_config.working_directory, ini_file=simulation_config.ini_file, config=simulation_config.config, run_number=self.simulation_task.run_number)
-        return SpeedUpdateTaskResult(task=self, simulation_task_result=simulation_task_result, expected_num_cpu_instructions=expected_num_cpu_instructions, num_cpu_instructions=simulation_task_result.num_cpu_instructions)
+        return SpeedUpdateTaskResult(task=self, simulation_task_result=simulation_task_result, expected_num_cpu_instructions=expected_num_cpu_instructions, num_cpu_instructions=simulation_task_result.num_cpu_instructions, max_relative_error=self.max_relative_error)
 
 class MultipleSpeedUpdateTasks(MultipleSimulationUpdateTasks):
     def __init__(self, multiple_simulation_tasks=None, name="update speed", **kwargs):

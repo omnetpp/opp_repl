@@ -88,7 +88,8 @@ in `r.results` is a `SimulationTestTaskResult` with:
 - **`reason`** — on `FAIL`, explains whether the instruction count was too large or too small relative to the baseline; on `ERROR`, for example that the store has no measurement of the run
 
 A test **fails** when the relative difference between the measured and the
-stored CPU instruction count exceeds the threshold (default 10 %):
+stored CPU instruction count exceeds the limit `max_relative_error` (default
+0.1, which is 10 %):
 
 ```python
 r0 = r.results[0]
@@ -102,14 +103,18 @@ Re-running and filtering works like other test types:
 r.get_fail_results().rerun()
 ```
 
+A project can set its own limit in the `defaults` of its speed tests in the
+`.opp` file, for example `"max_relative_error": 0.03`.  The test and the update
+both use it.
+
 ### Understanding the update result
 
 Each `SpeedUpdateTaskResult` carries:
 
 - **`result`** — one of:
-  - `"KEEP"` — the new measurement is within 10 % of the stored value, and the stored entry does not change
+  - `"KEEP"` — the new measurement is within the limit of the stored value, and the stored entry does not change
   - `"INSERT"` — no previous entry existed; a new baseline was stored
-  - `"UPDATE"` — the stored value was replaced because the difference exceeded the threshold
+  - `"UPDATE"` — the stored value was replaced because the difference exceeded the limit
   - `"ERROR"` — the simulation failed, and the stored entry does not change
 
 To record all values again, for example after a change of the compiler, remove

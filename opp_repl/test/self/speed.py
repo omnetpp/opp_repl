@@ -62,12 +62,12 @@ class SpeedUpdateTestCase(unittest.TestCase):
         self.addCleanup(setattr, speed_task, "get_speed_measurement_store", get_speed_measurement_store)
         speed_task.get_speed_measurement_store = lambda simulation_project: self.store
 
-    def update(self, simulation_task_result, sim_time_limit="1s"):
+    def update(self, simulation_task_result, sim_time_limit="1s", **kwargs):
         """Runs the update of one run and returns its result and the entries of the written store."""
         simulation_config = types.SimpleNamespace(simulation_project=self.simulation_project, working_directory="a", ini_file="omnetpp.ini", config="General", user_interface=None)
         simulation_task = types.SimpleNamespace(simulation_config=simulation_config, run_number=0, sim_time_limit=sim_time_limit, user_interface="Cmdenv",
                                                 run_protected=lambda **kwargs: simulation_task_result, get_parameters_string=lambda **kwargs: "a", set_cancel=lambda cancel: None)
-        update_task = speed_task.SpeedUpdateTask(simulation_task=simulation_task)
+        update_task = speed_task.SpeedUpdateTask(simulation_task=simulation_task, **kwargs)
         update_tasks = speed_task.MultipleSpeedUpdateTasks(types.SimpleNamespace(simulation_project=self.simulation_project), tasks=[update_task], simulation_project=self.simulation_project, build=False, concurrent=False)
         update_results = update_tasks.run(build=False, output_stream=io.StringIO())
         with open(self.store.file_name) as file:
@@ -98,6 +98,13 @@ class SpeedUpdateTestCase(unittest.TestCase):
         update_result, entries = self.update(_make_simulation_task_result(1200))
         self.assertEqual(update_result.result, "UPDATE")
         self.assertEqual([entry["num_cpu_instructions"] for entry in entries], [1200])
+
+    def test_the_test_and_the_update_have_the_same_limit(self):
+        self.update(_make_simulation_task_result(1000))
+        for num_cpu_instructions, test_result, update_result in ((1029, "PASS", "KEEP"), (1031, "FAIL", "UPDATE")):
+            test_task = speed_task.SpeedTestTask(simulation_task=types.SimpleNamespace(), expected_num_cpu_instructions=1000, max_relative_error=0.03)
+            self.assertEqual(test_task.check_simulation_task_result(_make_simulation_task_result(num_cpu_instructions)).result, test_result)
+            self.assertEqual(self.update(_make_simulation_task_result(num_cpu_instructions), max_relative_error=0.03)[0].result, update_result)
 
     def test_a_new_sim_time_limit_replaces_the_entry(self):
         self.update(_make_simulation_task_result(1000), sim_time_limit=None)
