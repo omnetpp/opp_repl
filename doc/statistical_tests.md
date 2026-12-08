@@ -40,6 +40,37 @@ Infinite and `nan` values are values like any other:
   error among the rows with an error that has a size, or the first changed row
   when no row has one.
 
+## The end of a run
+
+A statistical test runs each config to the `sim-time-limit` of its ini file. A
+project can give some configs another limit, with a store in its `.opp` file:
+
+```python
+test_parameters={
+    "statistical": {"sim_time_limits": "tests/statistical/sim-time-limits.json"},
+}
+```
+
+The store has one entry for each run with its own limit:
+
+```json
+[
+{"config": "General", "ini_file": "omnetpp.ini", "run_number": 0, "sim_time_limit": "200s", "working_directory": "examples/mpls/net37"}
+]
+```
+
+The test and the update of the baselines use the limit. The ini file keeps its
+own limit, so the simulation of the user, the charts and the other tests do not
+change. A config without an entry keeps the limit of its ini file, and
+`sim_time_limit` (`-t`) of the caller overrides the two. A new or changed entry
+needs new baselines for its config.
+
+A shorter limit makes the test faster when a config repeats the same traffic for
+a long time, or when nothing more occurs. But the test does not find a change
+that shows only after the limit. Select a limit after the last event of the
+scenario and the reaction to it, and check that the run still has the same
+statistics and runs the same functions.
+
 ## Baseline storage
 
 Baselines live in the project's `statistics_folder` (default `"."`),

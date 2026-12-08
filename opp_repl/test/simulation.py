@@ -3,6 +3,7 @@ This module provides abstractions for simulation test tasks and their results.
 """
 
 import datetime
+import json
 import logging
 import time
 
@@ -22,6 +23,16 @@ _logger = logging.getLogger(__name__)
 # the test does not remove the result files of a manual run of the same config.
 no_result_files_append_args = ["--record-scalar-results=false", "--record-vector-results=false", "--record-eventlog=false",
                                "--output-scalar-file=${resultdir}/.no-result-file.sca", "--output-vector-file=${resultdir}/.no-result-file.vec"]
+
+def get_sim_time_limits_file(simulation_project, kind):
+    """Returns the path of the store of the simulation-time limits of the tests of the *kind* (``test_parameters[kind]["sim_time_limits"]`` of the project), or None if the project has no such store."""
+    store = simulation_project.test_parameters.get(kind, {}).get("sim_time_limits")
+    return simulation_project.get_full_path(store) if store else None
+
+def read_sim_time_limits(file_name):
+    """Returns a store of simulation-time limits as ``{(working directory, ini file, config, run number): limit}``; a limit is a string such as ``"0.4s"`` or None."""
+    with open(file_name) as f:
+        return {(entry["working_directory"], entry["ini_file"], entry["config"], entry["run_number"]): entry["sim_time_limit"] for entry in json.load(f)}
 
 class SimulationTestTaskResult(TestTaskResult):
     """

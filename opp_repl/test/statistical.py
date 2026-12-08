@@ -5,6 +5,10 @@ The main function is :py:func:`run_statistical_tests`. It allows running multipl
 matching the provided filter criteria. Statistical tests check if scalar results of the simulations
 are the same as the saved baseline results. The baseline results can be found in the statistics folder
 of the simulation project.
+
+A statistical test stops at the simulation-time limit of its ini file. A project can give a store of
+other limits, ``test_parameters["statistical"]["sim_time_limits"]`` in its ``.opp`` file, for example
+for a config whose ini file runs it much longer than the test needs.
 """
 
 import glob
@@ -283,7 +287,10 @@ class StatisticalTestTask(SimulationTestTask):
         return task_result
 
 def get_statistical_test_sim_time_limit(simulation_config, run_number=0):
-    return simulation_config.sim_time_limit
+    """Returns the simulation-time limit of a statistical test and of the update of its stored results: the value of the run in the store of the project (see the module documentation), else the limit of the ini file."""
+    file_name = get_sim_time_limits_file(simulation_config.simulation_project, "statistical")
+    limits = read_sim_time_limits(file_name) if file_name else {}
+    return limits.get((simulation_config.working_directory, simulation_config.ini_file, simulation_config.config, run_number)) or simulation_config.sim_time_limit
 
 def get_statistical_test_tasks(sim_time_limit=get_statistical_test_sim_time_limit, run_number=None, **kwargs):
     """

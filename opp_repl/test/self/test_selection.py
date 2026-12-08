@@ -1013,6 +1013,50 @@ class SmokeTestTimeLimitsTestCase(unittest.TestCase):
         self.assertEqual((sim_time_limit(config("Other"), 0), cpu_time_limit(config("Other"), 0)), (None, "1s"))
         self.assertEqual(get_smoke_test_time_limits(types.SimpleNamespace(test_parameters={}), cpu_time_limit="1s"), (None, "1s"))
 
+class StatisticalTestTimeLimitsTestCase(unittest.TestCase):
+    """The limit of a statistical test and of its update from the store of the simulation-time limits."""
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+
+    def get_limits(self, test_parameters, **kwargs):
+        # the limits of the tasks of the test and of the update for a project with three configs
+        from opp_repl.simulation.config import SimulationConfig
+        from opp_repl.simulation.project import SimulationProject
+        from opp_repl.test.statistical import get_statistical_test_sim_time_limit, get_statistical_test_tasks, get_update_statistical_result_tasks
+        simulation_project = SimulationProject(name="demo", root_folder=self.folder.name, test_parameters=test_parameters)
+        simulation_configs = [SimulationConfig(simulation_project, "examples", "omnetpp.ini", config, sim_time_limit=limit, num_runs=2)
+                              for config, limit in [("Long", "10000s"), ("Other", "10s"), ("Endless", None)]]
+        kwargs = {"sim_time_limit": get_statistical_test_sim_time_limit, **kwargs}
+        results = []
+        for get_tasks in (get_statistical_test_tasks, get_update_statistical_result_tasks):
+            multiple_tasks = get_tasks(simulation_project=simulation_project, simulation_configs=simulation_configs, **kwargs)
+            results.append([getattr(task, "simulation_task", task).get_sim_time_limit() for task in multiple_tasks.tasks])
+        self.assertEqual(results[0], results[1])
+        return results[0]
+
+    def write_store(self):
+        write_files(self.folder.name, {"limits.json": json.dumps([{"working_directory": "examples", "ini_file": "omnetpp.ini", "config": config, "run_number": 0, "sim_time_limit": limit}
+                                                                 for config, limit in [("Long", "100s"), ("Endless", "5s")]])})
+        return {"statistical": {"sim_time_limits": "limits.json"}}
+
+    def test_without_a_store_each_config_keeps_the_limit_of_its_ini_file(self):
+        self.assertEqual(self.get_limits({}, run_number=0), ["10000s", "10s", None])
+
+    def test_a_config_with_a_value_gets_it_and_the_others_keep_their_limit(self):
+        self.assertEqual(self.get_limits(self.write_store(), run_number=0), ["100s", "10s", "5s"])
+
+    def test_a_value_is_for_one_run_number(self):
+        self.assertEqual(self.get_limits(self.write_store(), run_number=1), ["10000s", "10s", None])
+
+    def test_the_limit_of_the_caller_wins(self):
+        self.assertEqual(self.get_limits(self.write_store(), run_number=0, sim_time_limit="1s"), ["1s", "1s", "1s"])
+
+    def test_a_store_that_does_not_exist_is_an_error(self):
+        # without the store, the tests would run to other limits than their stored results
+        with self.assertRaises(FileNotFoundError):
+            self.get_limits({"statistical": {"sim_time_limits": "missing.json"}}, run_number=0)
+
 class FindTestMapTestCase(unittest.TestCase):
     """The map for a base: the newest version of a map repository whose commit is an ancestor of the base, or the nearer local map."""
     def setUp(self):

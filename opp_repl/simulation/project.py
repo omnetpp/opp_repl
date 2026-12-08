@@ -272,6 +272,7 @@ class OmnetppProject:
 #   store     — expected-values file in the project tree (fingerprint/speed JSON)
 #   baseline  — external repo to check out before the kind runs: {repository, ref or trailer, folder}
 #   runner    — dotted "module:function" ref for a project-specific kind (validation)
+#   sim_time_limits — file of the simulation-time limits of single configs (smoke, statistical)
 #   report    — settings of the kind's report (coverage: exclude, areas, exclude_branches; see the Coverage guide)
 RECOGNISED_TEST_ASPECTS = frozenset({"defaults", "store", "baseline", "runner", "report", "sim_time_limits", "test_selection"})
 

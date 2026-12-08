@@ -41,8 +41,7 @@ SMOKE_TEST_SAFETY_CPU_TIME_LIMIT = "30s"
 
 def get_smoke_test_sim_time_limits_file(simulation_project):
     """Returns the path of the store of the simulation-time limits of the smoke tests of the project, or None if the project has no store."""
-    store = simulation_project.test_parameters.get("smoke", {}).get("sim_time_limits")
-    return simulation_project.get_full_path(store) if store else None
+    return get_sim_time_limits_file(simulation_project, "smoke")
 
 def _get_sim_time_limit_key(working_directory, ini_file, config, run_number):
     return (working_directory, ini_file, config, run_number)
@@ -59,9 +58,7 @@ def read_smoke_test_sim_time_limits(simulation_project):
     if not os.path.exists(file_name):
         _logger.warning(f"The store of the simulation-time limits {file_name} does not exist, so the smoke tests stop after their CPU-time limit")
         return {}
-    with open(file_name) as f:
-        entries = json.load(f)
-    return {_get_sim_time_limit_key(entry["working_directory"], entry["ini_file"], entry["config"], entry["run_number"]): entry["sim_time_limit"] for entry in entries}
+    return read_sim_time_limits(file_name)
 
 def get_smoke_test_time_limits(simulation_project, cpu_time_limit="1s", sim_time_limits=None, safety_cpu_time_limit=SMOKE_TEST_SAFETY_CPU_TIME_LIMIT):
     """
