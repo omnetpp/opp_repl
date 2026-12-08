@@ -36,7 +36,8 @@ _append_args = [
 
 def _read_scalar_result_file(file_name):
     df = read_result_files(file_name)
-    df = get_scalars(df, include_runattrs=True)
+    # the files have no units, because _remove_attr_lines() removes them; the conversion goes through all rows in Python
+    df = get_scalars(df, include_runattrs=True, convert_to_base_unit=False)
     df = df if df.empty else df[["experiment", "measurement", "replication", "module", "name", "value"]]
     return df
 
