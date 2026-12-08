@@ -106,6 +106,11 @@ Each `UpdateTaskResult` carries:
 - **`chart_filter`** / **`exclude_chart_filter`** — regex on the chart name
 - **`run_simulations`** — set to `False` to skip the simulation step (assumes
   result files already exist)
+- **`batch_size`** — the number of runs that one simulation process does, for
+  the configs that have at least this many runs (by default, each run has its
+  own process). This saves the start of the processes for a parameter study with
+  many short runs. A project can set it in the `defaults` of its chart tests, in
+  the `test_parameters` of its `.opp` file. Runs with test map records ignore it
 
 ### Comparing against a different baseline
 

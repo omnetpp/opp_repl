@@ -242,12 +242,16 @@ class MultipleChartTestTasks(MultipleTestTasks):
         # avoid reusing the processes from the process pool because matplotlib can generate different images due to tight layout
         return super().run_protected(**kwargs, maxtasksperchild=1)
 
-def get_chart_test_tasks(simulation_project=None, baseline_simulation_project=None, run_simulations=True, filter=None, working_directory_filter=None, chart_filter=None, exclude_chart_filter=None, **kwargs):
+def get_chart_test_tasks(simulation_project=None, baseline_simulation_project=None, run_simulations=True, filter=None, working_directory_filter=None, chart_filter=None, exclude_chart_filter=None, batch_size=None, **kwargs):
     """
     Returns multiple chart test tasks matching the provided filter criteria. The returned tasks can be run by
     calling the :py:meth:`run <opp_repl.common.task.MultipleTasks.run>` method.
 
     Parameters:
+        batch_size (int or None):
+            The number of runs of a simulation config that one process does, see :py:func:`get_simulation_batches`. By
+            default, each run has its own process.
+
         kwargs (dict):
             TODO
 
@@ -276,7 +280,7 @@ def get_chart_test_tasks(simulation_project=None, baseline_simulation_project=No
         for chart in charts:
             test_tasks.append(ChartTestTask(simulation_project=simulation_project, baseline_simulation_project=baseline_simulation_project, analysis_file_name=analysis_file_name, id=chart.id, chart_name=chart.name,
                                             simulation_inputs=simulation_inputs))
-    return MultipleChartTestTasks(tasks=test_tasks, multiple_simulation_tasks=MultipleSimulationTasks(tasks=simulation_tasks, simulation_project=simulation_project, **kwargs), **dict(kwargs, scheduler="process"))
+    return MultipleChartTestTasks(tasks=test_tasks, multiple_simulation_tasks=MultipleSimulationTasks(tasks=get_simulation_batches(simulation_tasks, batch_size), simulation_project=simulation_project, **kwargs), **dict(kwargs, scheduler="process"))
 get_chart_test_tasks.__signature__ = combine_signatures(get_chart_test_tasks, get_simulation_tasks)
 
 def get_analysis_simulation_inputs(analysis_file_name, inputs):
@@ -325,6 +329,36 @@ def add_simulation_tasks(simulation_tasks, new_simulation_tasks):
     for simulation_task in new_simulation_tasks:
         if not any(element.simulation_config == simulation_task.simulation_config and element.run_number == simulation_task.run_number for element in simulation_tasks):
             simulation_tasks.append(simulation_task)
+
+def get_simulation_batches(simulation_tasks, batch_size):
+    """
+    Returns the *simulation_tasks* with the runs of each simulation config that has at least *batch_size* runs in
+    batches. A batch is one simulation task with a list of up to *batch_size* run numbers, for example ``"0..49"``: one
+    process does its runs one after the other. The start of a process can take longer than a short run, and a parameter
+    study with many runs usually has short runs. The runs of a smaller config stay separate, because a batch of long
+    runs at the end of the list would keep one process busy while the others have no work.
+
+    A batch gives the same result files as separate processes only if a run leaves no state for the next run of the
+    process. OMNeT++ before the repair of https://github.com/omnetpp/omnetpp/issues/1550 leaves the simulation time.
+    """
+    if not batch_size:
+        return simulation_tasks
+    groups = {}
+    for simulation_task in simulation_tasks:
+        groups.setdefault(simulation_task.simulation_config.get_key(), []).append(simulation_task)
+    batches = []
+    for group in groups.values():
+        if len(group) < batch_size:
+            batches += group
+            continue
+        for start in range(0, len(group), batch_size):
+            batch = group[start:start + batch_size]
+            run_numbers = [simulation_task.run_number for simulation_task in batch]
+            if len(run_numbers) > 1 and run_numbers == list(range(run_numbers[0], run_numbers[-1] + 1)):
+                run_numbers = [f"{run_numbers[0]}..{run_numbers[-1]}"]
+            # as with separate processes, an error in a run does not stop the other runs
+            batches.append(batch[0].recreate(run_number=",".join(map(str, run_numbers)), inifile_entries=[*batch[0].inifile_entries, "cmdenv-stop-batch-on-error=false"]))
+    return batches
 
 _custom_result_names = {}
 
@@ -412,6 +446,8 @@ def run_chart_tests(test_map_records=None, changes=None, test_map=None, ignore_e
     from opp_repl.simulation.project import apply_project_test_defaults  # lazy: avoid test/* import cycle
     kwargs = apply_project_test_defaults("chart", kwargs)
     check_test_baseline("chart", **kwargs)
+    if test_map_records:
+        kwargs["batch_size"] = None # a record belongs to one process and names one run
     multiple_chart_test_tasks = get_chart_test_tasks(**kwargs)
     if changes or test_map_records or test_map:
         # lazy: the test map imports the coverage module, which imports the simulation modules
@@ -496,12 +532,16 @@ class MultipleChartUpdateTasks(MultipleUpdateTasks):
         # avoid reusing the processes from the process pool because matplotlib can generate different images due to tight layout
         return super().run_protected(**kwargs, maxtasksperchild=1)
 
-def get_update_chart_tasks(simulation_project=None, run_simulations=True, filter=None, working_directory_filter=None, chart_filter=None, exclude_chart_filter=None, **kwargs):
+def get_update_chart_tasks(simulation_project=None, run_simulations=True, filter=None, working_directory_filter=None, chart_filter=None, exclude_chart_filter=None, batch_size=None, **kwargs):
     """
     Returns multiple update chart tasks matching the provided filter criteria. The returned tasks can be run by
     calling the :py:meth:`run <opp_repl.common.task.MultipleTasks.run>` method.
 
     Parameters:
+        batch_size (int or None):
+            The number of runs of a simulation config that one process does, see :py:func:`get_simulation_batches`. By
+            default, each run has its own process.
+
         kwargs (dict):
             TODO
 
@@ -523,7 +563,7 @@ def get_update_chart_tasks(simulation_project=None, run_simulations=True, filter
             add_simulation_tasks(simulation_tasks, get_analysis_simulation_tasks(simulation_project, get_analysis_simulation_inputs(analysis_file_name, analysis.inputs), **kwargs))
         for chart in charts:
             update_tasks.append(ChartUpdateTask(simulation_project=simulation_project, analysis_file_name=analysis_file_name, id=chart.id, chart_name=chart.name, task_result_class=UpdateTaskResult))
-    return MultipleChartUpdateTasks(tasks=update_tasks, multiple_simulation_tasks=MultipleSimulationTasks(tasks=simulation_tasks, simulation_project=simulation_project, **kwargs), **dict(kwargs, scheduler="process"))
+    return MultipleChartUpdateTasks(tasks=update_tasks, multiple_simulation_tasks=MultipleSimulationTasks(tasks=get_simulation_batches(simulation_tasks, batch_size), simulation_project=simulation_project, **kwargs), **dict(kwargs, scheduler="process"))
 get_update_chart_tasks.__signature__ = combine_signatures(get_update_chart_tasks, get_simulation_tasks)
 
 def update_chart_test_results(**kwargs):
