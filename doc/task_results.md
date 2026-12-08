@@ -275,7 +275,7 @@ re-filtering:
 
 ```python
 tr.stored_df       # baseline scalar DataFrame (or None)
-tr.current_df      # current scalar DataFrame
+tr.current_df      # current scalar DataFrame (or None)
 tr.comparison      # ScalarComparisonResult (or None)
 ```
 

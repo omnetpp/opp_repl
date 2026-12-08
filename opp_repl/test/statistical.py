@@ -41,6 +41,19 @@ def _read_scalar_result_file(file_name):
     df = df if df.empty else df[["experiment", "measurement", "replication", "module", "name", "value"]]
     return df
 
+def _read_scalar_result_text(file_name):
+    """Returns the part of a scalar file that decides the rows of :py:func:`_read_scalar_result_file`: the lines of the
+    run attributes that are columns there, and the text from the first result to the end of the file. The other lines
+    before the first result are different in each run, for example the date and the process number."""
+    run_attributes = []
+    with open(file_name, "rb") as file:
+        for line in file:
+            if line.startswith((b"scalar ", b"statistic ")):
+                return run_attributes, line + file.read()
+            elif line.startswith((b"attr experiment ", b"attr measurement ", b"attr replication ")):
+                run_attributes.append(line)
+    return run_attributes, b""
+
 def _write_diff_file(a_file_name, b_file_name, diff_file_name):
     diff_command = ["diff", a_file_name, b_file_name]
     with open(diff_file_name, "w") as file:
@@ -88,6 +101,8 @@ class StatisticalTestTaskResult(SimulationTestTaskResult):
 
     Stores the raw DataFrames so that the comparison can be re-run
     with different filter parameters without re-running the simulation.
+    A test whose result files have the same text passes without
+    DataFrames, and no filter can change this verdict.
 
     Attributes:
         stored_df (pd.DataFrame or None): The stored/baseline scalar DataFrame.
@@ -221,14 +236,20 @@ class StatisticalTestTask(SimulationTestTask):
             os.remove(current_index_result_file_name)
         _remove_attr_lines(current_scalar_result_file_name)
         stored_scalar_result_file_name = baseline_project.get_full_path(os.path.join(baseline_project.statistics_folder, working_directory, self.get_result_file_name("sca")))
-        _logger.debug(f"Reading result file {current_scalar_result_file_name}")
-        current_df = _read_scalar_result_file(current_scalar_result_file_name)
+        current_df = None
         stored_df = None
         comparison = None
         scalar_result_diff_file_name = re.sub(r".sca$", ".diff", stored_scalar_result_file_name)
         if os.path.exists(scalar_result_diff_file_name):
             os.remove(scalar_result_diff_file_name)
-        if os.path.exists(stored_scalar_result_file_name):
+        if not os.path.exists(stored_scalar_result_file_name):
+            task_result = self.task_result_class(task=self, simulation_task_result=simulation_task_result, result="ERROR", reason="Stored statistical results are not found")
+        elif _read_scalar_result_text(stored_scalar_result_file_name) == _read_scalar_result_text(current_scalar_result_file_name):
+            # the same text gives the same data frames, and their construction takes most of the time of the check
+            task_result = self.task_result_class(task=self, simulation_task_result=simulation_task_result, result="PASS")
+        else:
+            _logger.debug(f"Reading result file {current_scalar_result_file_name}")
+            current_df = _read_scalar_result_file(current_scalar_result_file_name)
             _logger.debug(f"Reading result file {stored_scalar_result_file_name}")
             stored_df = _read_scalar_result_file(stored_scalar_result_file_name)
             if not current_df.equals(stored_df):
@@ -254,8 +275,6 @@ class StatisticalTestTask(SimulationTestTask):
                         comparison.different.to_csv(scalar_result_csv_file_name, float_format="%.17g")
             else:
                 task_result = self.task_result_class(task=self, simulation_task_result=simulation_task_result, result="PASS")
-        else:
-            task_result = self.task_result_class(task=self, simulation_task_result=simulation_task_result, result="ERROR", reason="Stored statistical results are not found")
         task_result.stored_df = stored_df
         task_result.current_df = current_df
         task_result.comparison = comparison
@@ -368,14 +387,16 @@ class StatisticalResultsUpdateTask(SimulationUpdateTask):
             os.remove(current_index_result_file_name)
         _remove_attr_lines(current_scalar_result_file_name)
         stored_scalar_result_file_name = baseline_project.get_full_path(os.path.join(baseline_project.statistics_folder, working_directory, self.get_result_file_name("sca")))
-        _logger.debug(f"Reading result file {current_scalar_result_file_name}")
-        current_df = _read_scalar_result_file(current_scalar_result_file_name)
         scalar_result_diff_file_name = re.sub(r".sca$", ".diff", stored_scalar_result_file_name)
         if os.path.exists(scalar_result_diff_file_name):
             os.remove(scalar_result_diff_file_name)
         if not os.path.exists(stored_scalar_result_file_name):
             return self.task_result_class(task=self, simulation_task_result=simulation_task_result, result="INSERT")
+        elif _read_scalar_result_text(stored_scalar_result_file_name) == _read_scalar_result_text(current_scalar_result_file_name):
+            return self.task_result_class(task=self, simulation_task_result=simulation_task_result, result="KEEP")
         else:
+            _logger.debug(f"Reading result file {current_scalar_result_file_name}")
+            current_df = _read_scalar_result_file(current_scalar_result_file_name)
             _logger.debug(f"Reading result file {stored_scalar_result_file_name}")
             stored_df = _read_scalar_result_file(stored_scalar_result_file_name)
             if not current_df.equals(stored_df):

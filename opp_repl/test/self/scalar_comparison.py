@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
 """
-Tests of the comparison of two scalar result frames with infinite and NaN values.
+Tests of the comparison of two scalar result frames with infinite and NaN values, and of the
+comparison of the text of two result files that comes before it.
 
 The tests build and run no simulation. They make a stored and a current frame of scalar results,
 as the statistical test reads them from its two result files, and call the comparison and the
-verdict of the statistical test.
+verdict of the statistical test. For the text, they write the two result files.
 """
 
 import math
+import os
+import tempfile
 import unittest
+from unittest import mock
 
 import pandas
 
+import opp_repl.test.statistical as statistical_module
 from opp_repl.common.util import compare_scalar_dataframes, relative_error, symmetric_relative_error, unbounded_relative_error
-from opp_repl.test.statistical import StatisticalTestTaskResult
+from opp_repl.simulation.config import SimulationConfig
+from opp_repl.simulation.project import SimulationProject
+from opp_repl.test.statistical import StatisticalResultsUpdateTask, StatisticalTestTask, StatisticalTestTaskResult
 
 INF = float("inf")
 NAN = float("nan")
@@ -180,6 +187,80 @@ class StatisticalVerdictTestCase(unittest.TestCase):
         self.assertEqual(result.result, "FAIL")
         self.assertIn("1 below threshold", result.reason)
         self.assertIn("name = a", result.reason)
+
+def _make_result_text(values, process_id=1, replication="#0"):
+    """Makes the text of a scalar result file: the lines of the run, which have its date and process number, and one scalar for each name of the dictionary."""
+    lines = ["version 3", f"run General-0-20261208-17:33:30-{process_id}", "attr experiment General", 'attr measurement ""', f"attr processid {process_id}", f"attr replication {replication}",
+             f"config sim-time-limit {process_id}s", ""]
+    return "\n".join(lines + [f"scalar Net.host {name} {value}" for name, value in values.items()]) + "\n"
+
+def _read_frame(file_name):
+    """Reads a file of _make_result_text() as the statistical test does with the omnetpp Python package."""
+    with open(file_name) as file:
+        rows = [line.split() for line in file if line.startswith("scalar ")]
+    return _make_frame({name: float(value) for _, _, name, value in rows})
+
+class ResultTextTestCase(unittest.TestCase):
+    """The statistical test and update make the data frames only when the two result files have a different text."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        simulation_project = SimulationProject(name="demo", root_folder=self.folder.name, statistics_folder="statistics")
+        self.simulation_config = SimulationConfig(simulation_project, "simulations/demo", "omnetpp.ini", "General", num_runs=1)
+        for folder in ["results", "statistics"]:
+            os.makedirs(self._get_folder(folder))
+
+    def _get_folder(self, folder):
+        return os.path.join(self.folder.name, "statistics/simulations/demo" if folder == "statistics" else "simulations/demo/results")
+
+    def _check(self, task_class, stored, current):
+        """Returns the result of the task for the two texts, and the number of data frames that it read."""
+        task = task_class(simulation_config=self.simulation_config, run_number=0)
+        for folder, text in [("statistics", stored), ("results", current)]:
+            if text is not None:
+                with open(os.path.join(self._get_folder(folder), task.get_result_file_name("sca")), "w") as file:
+                    file.write(text)
+        with mock.patch.object(statistical_module, "run_command_with_logging"), \
+             mock.patch.object(statistical_module, "_read_scalar_result_file", side_effect=_read_frame) as read_scalar_result_file:
+            task_result = task.check_simulation_task_result(None)
+        return task_result, read_scalar_result_file.call_count
+
+    def _assert_results(self, stored, current, test_result, update_result, num_frames):
+        for task_class, result in [(StatisticalTestTask, test_result), (StatisticalResultsUpdateTask, update_result)]:
+            with self.subTest(task_class=task_class.__name__):
+                task_result, num_read_frames = self._check(task_class, stored, current)
+                self.assertEqual((task_result.result, num_read_frames), (result, num_frames))
+
+    def test_the_same_results_of_two_runs_need_no_data_frames(self):
+        values = {"a": "1.5", "b": "nan", "c": "inf"}
+        self._assert_results(_make_result_text(values, process_id=1), _make_result_text(values, process_id=2), "PASS", "KEEP", 0)
+
+    def test_two_files_without_results_need_no_data_frames(self):
+        self._assert_results(_make_result_text({}, process_id=1), _make_result_text({}, process_id=2), "PASS", "KEEP", 0)
+
+    def test_the_same_values_in_another_number_format(self):
+        self._assert_results(_make_result_text({"a": "3.7835960592918001"}), _make_result_text({"a": "3.7835960592918"}), "PASS", "KEEP", 2)
+
+    def test_another_value(self):
+        self._assert_results(_make_result_text({"a": "1", "b": "2"}), _make_result_text({"a": "1", "b": "3"}), "FAIL", "UPDATE", 2)
+
+    def test_a_missing_result_at_the_start_and_at_the_end(self):
+        for values in [{"b": "2"}, {"a": "1"}, {}]:
+            with self.subTest(values=values):
+                self._assert_results(_make_result_text({"a": "1", "b": "2"}), _make_result_text(values), "FAIL", "UPDATE", 2)
+
+    def test_no_stored_file(self):
+        self._assert_results(None, _make_result_text({"a": "1"}), "ERROR", "INSERT", 0)
+
+    def test_a_run_attribute_that_is_a_column_of_the_data_frame_is_a_part_of_the_text(self):
+        _, num_read_frames = self._check(StatisticalTestTask, _make_result_text({"a": "1"}, replication="#0"), _make_result_text({"a": "1"}, replication="#1"))
+        self.assertEqual(num_read_frames, 2)
+
+    def test_a_recheck_keeps_the_verdict_of_the_same_text(self):
+        task_result, _ = self._check(StatisticalTestTask, _make_result_text({"a": "1"}), _make_result_text({"a": "1"}))
+        self.assertEqual((task_result.stored_df, task_result.current_df, task_result.comparison), (None, None, None))
+        self.assertEqual(task_result.recheck(exclude_name_filter="a").result, "PASS")
 
 if __name__ == "__main__":
     unittest.main()

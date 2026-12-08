@@ -11,8 +11,9 @@ form using `opp_scavetool`, so the comparison is always scalar-based.
 The resulting scalar data is loaded into a pandas DataFrame with columns
 `experiment`, `measurement`, `replication`, `module`, `name`, and `value`.
 
-This DataFrame is compared row-by-row against a stored baseline.  The test
-detects:
+This DataFrame is compared row-by-row against a stored baseline.  When the
+results of the run and the baseline have the same text, the test passes without
+the DataFrames, because they would be the same.  The test detects:
 
 - **Missing or extra rows** — scalars present only in the baseline or only
   in the current run.  A row is missing or extra when its key (`experiment`,
@@ -236,7 +237,8 @@ the relative-error columns:
 40 compared, 2 different, largest difference: module = ..., name = ..., value_stored = ..., value_current = ..., unbounded_relative_error = ...
 ```
 
-Each result stores the raw DataFrames used for comparison:
+Each result stores the raw DataFrames used for comparison.  They are `None` for
+a test that passed because the two result files have the same text:
 
 ```python
 tr = r.get_fail_results().results[0]
