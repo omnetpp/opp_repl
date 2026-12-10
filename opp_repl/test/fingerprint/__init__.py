@@ -5,7 +5,6 @@ simulation state against stored baseline values.  The main functions are
 run_fingerprint_tests() and update_fingerprint_test_results().
 """
 
-#from opp_repl.test.fingerprint.old import *
 from opp_repl.test.fingerprint.formats import *
 from opp_repl.test.fingerprint.store import *
 from opp_repl.test.fingerprint.task import *

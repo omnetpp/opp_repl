@@ -8,6 +8,7 @@ The tests build and run no simulation. They write store files into a temporary f
 import importlib
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -370,6 +371,150 @@ class OrderTestCase(StoreFileTestCase):
         store_file, read_entries = formats.parse_fingerprint_store(format_entries(entries, "store.yaml", layout="grouped"), "store.yaml")
         self.assertTrue(store_file.sorted)
         self.assertEqual(format_entries(read_entries, "store.json"), format_entries(entries, "store.json"))
+
+def parse_csv(text, name="simulations.csv", **kwargs):
+    return formats.parse_fingerprint_store(text, name, syntax="csv", **kwargs)
+
+def convert(store_file, entries, name, **kwargs):
+    """Writes the entries of a file into a file of another format, with the properties of the file."""
+    target_file = formats.FingerprintStoreFile(name, sorted=store_file.sorted, notes=store_file.notes, trailing_notes=store_file.trailing_notes, **kwargs)
+    return formats.format_fingerprint_store(target_file, entries)
+
+def get_csv_lines_without_padding(text):
+    return [re.sub(r",\s+", ",", line.strip()) for line in text.splitlines() if line.strip()]
+
+class CsvTestCase(StoreFileTestCase):
+    """The import and the export of the CSV files of the former runners."""
+    def test_simu5g_s_files_convert_to_yaml_and_back(self):
+        for name, text in [("simulations.csv", SIMU5G_SIMULATIONS_CSV_SLICE), ("simulations_d2d.csv", SIMU5G_SIMULATIONS_D2D_CSV_SLICE), ("with-veins.csv.off", WITH_VEINS_CSV_OFF)]:
+            with self.subTest(name=name):
+                store_file, entries = parse_csv(text, name)
+                yaml_file, yaml_entries = formats.parse_fingerprint_store(convert(store_file, entries, "store.yaml"), "store.yaml")
+                self.assertEqual(yaml_entries, entries)
+                csv_text = convert(yaml_file, yaml_entries, name, syntax="csv")
+                self.assertEqual(parse_csv(csv_text, name)[1], entries)
+                # what changes is the padding of the columns, and the header line of with-veins.csv.off, which is
+                # worded differently from the other files
+                original_lines = get_csv_lines_without_padding(text)
+                if name == "with-veins.csv.off":
+                    original_lines[1] = "# workingdir,args,simtimelimit,fingerprint,expected result,tags"
+                self.assertEqual(get_csv_lines_without_padding(csv_text), original_lines)
+
+    def test_the_fields_of_a_row(self):
+        store_file, entries = parse_csv(SIMU5G_SIMULATIONS_D2D_CSV_SLICE, "simulations_d2d.csv")
+        self.assertEqual((store_file.layout, store_file.sorted, store_file.notes), ("grouped", False, []))
+        multihop_entries = [entry for entry in entries if entry["config"] == "MultihopD2D"]
+        self.assertEqual(multihop_entries, parse(MULTIHOP_D2D_YAML, "store.yaml"))
+        self.assertEqual(multihop_entries[0].location, "line 5")
+        numerology_entry = [entry for entry in entries if entry["config"] == "MultiCell-CBR-DL"][0]
+        self.assertEqual((numerology_entry["run_number"], numerology_entry["tags"]), (1, ["radio", "interference", "multicarrier"]))
+        # the rows keep their order: lte/d2d_multicast and lte/d2d_multihop before lte/d2d
+        self.assertEqual([entry["working_directory"] for entry in entries[::4]],
+                         ["simulations/lte/d2d_multicast"] * 3 + ["simulations/lte/d2d_multihop"] * 3 + ["simulations/lte/d2d", "simulations/nr/test_numerology"])
+
+    def test_the_comments(self):
+        text = "# first\n# workingdir, args, simtimelimit, fingerprint, expected result, tags\n" \
+               "/x/, -f omnetpp.ini -c A -r 0, 1s, 1111-1111/tplx, PASS, radio # at the end\n" \
+               "# before B\n#\n" \
+               "/x/, -f omnetpp.ini -c B -r 0, 1s, 2222-2222/tplx, PASS,\n" \
+               "# last\n"
+        store_file, entries = parse_csv(text)
+        self.assertEqual((store_file.notes, store_file.trailing_notes), (["first"], ["last"]))
+        self.assertEqual([entry.get("notes") for entry in entries], [["at the end"], ["before B", ""]])
+        csv_text = convert(store_file, entries, "simulations.csv", syntax="csv")
+        self.assertEqual(csv_text, "# first\n"
+                                   "# workingdir, args,                     simtimelimit, fingerprint,    expected result, tags\n"
+                                   "# at the end\n"
+                                   "/x/,          -f omnetpp.ini -c A -r 0, 1s,           1111-1111/tplx, PASS,            radio\n"
+                                   "# before B\n"
+                                   "#\n"
+                                   "/x/,          -f omnetpp.ini -c B -r 0, 1s,           2222-2222/tplx, PASS,\n"
+                                   "# last\n")
+        self.assertEqual(parse_csv(csv_text)[1], entries)
+        # without a header line, the comments before the first row are the comments of the file
+        store_file, entries_without_header = parse_csv("\n".join(line for line in text.split("\n") if "workingdir" not in line))
+        self.assertEqual((store_file.notes, entries_without_header[0].get("notes")), (["first"], ["at the end"]))
+        # the grouped layout holds all of them, the unrolled layout has no place for the notes of the file
+        yaml_text = convert(store_file, entries, "store.yaml")
+        self.assertEqual(formats.parse_fingerprint_store(yaml_text, "store.yaml")[1], entries)
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"the unrolled layout has no place for the notes of the file: 'first'"):
+            convert(store_file, entries, "store.json")
+
+    def test_the_args_column(self):
+        def parse_args(args):
+            return parse_csv(f"/x/, {args}, 1s, 1111-1111/tplx, PASS, radio\n")[1][0]
+        entry = parse_args("-f other.ini -c A -r '$distance=100  && $bitrate=54' --warmup-period=0s -u Cmdenv")
+        self.assertEqual((entry["ini_file"], entry["config"], entry["run_number"], entry["append_args"]),
+                         ("other.ini", "A", "$distance=100  && $bitrate=54", ["--warmup-period=0s", "-u", "Cmdenv"]))
+        entry = parse_args("-c A")
+        self.assertEqual((entry["ini_file"], entry["run_number"]), ("omnetpp.ini", 0))
+        self.assertEqual(parse_args("-c A --fingerprint-modules=**.host").get("append_args"), ["--fingerprint-modules=**.host"])
+        for args, pattern in [("-c A --sim-time-limit=5s", r"line 1: the args column has --sim-time-limit=5s, which the store holds in a field of its own"),
+                              ("-c A --fingerprint 1111-1111/tplx", r"the args column has --fingerprint, which the store holds in a field of its own"),
+                              ("-c A -c B", r"the args column has a second -c"),
+                              ("-c A -r", r"the args column has -r without a value"),
+                              ("simu5g -c A", r"the args column starts with a program name, 'simu5g'")]:
+            with self.subTest(args=args):
+                with self.assertRaisesRegex(formats.FingerprintStoreError, pattern):
+                    parse_args(args)
+
+    def test_a_quoted_column(self):
+        entries = [make_entry(append_args=["--**.checksumMode=\"computed\"", "--x=a,b"])]
+        del entries[0]["timestamp"]
+        text = formats.format_fingerprint_store(formats.FingerprintStoreFile("simulations.csv"), entries)
+        self.assertIn('"-f omnetpp.ini -c General -r 0 \'--**.checksumMode=""computed""\' --x=a,b"', text)
+        self.assertEqual(parse_csv(text)[1], entries)
+
+    def test_the_rows_of_a_wrong_file(self):
+        for row, pattern in [("/x/, -c A, 1s, 1111-1111/tplx, PASS", r"line 1: a row has 6 columns .*, not 5"),
+                             ("/x/, -c A, 1s, 1111-1111/tplx, OK, radio", r"the expected result must be one of PASS, FAIL, ERROR, not 'OK'"),
+                             ("/x/, -c A, 1s, 1111-1111, PASS, radio", r"a fingerprint is a value and its ingredients, such as 9f17-605d/tplx, not '1111-1111'"),
+                             ("/x/, -c A, 1s, , PASS, radio", r"the row has no fingerprint")]:
+            with self.subTest(row=row):
+                with self.assertRaisesRegex(formats.FingerprintStoreError, pattern):
+                    parse_csv(row + "\n")
+
+    def test_an_empty_limit_is_the_limit_of_the_ini_file(self):
+        text = "/x/, -c A, , 1111-1111/tplx, PASS, radio\n"
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"line 1: the row has no sim-time limit, and there is no simulation project to take it from the ini file"):
+            parse_csv(text)
+        limits = {("x", "omnetpp.ini", "A"): "7s"}
+        self.assertEqual(parse_csv(text, get_ini_sim_time_limit=lambda *key: limits.get(key))[1][0]["sim_time_limit"], "7s")
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"neither the row nor the ini file has a sim-time limit for x -f omnetpp.ini -c B"):
+            parse_csv(text.replace("-c A", "-c B"), get_ini_sim_time_limit=lambda *key: limits.get(key))
+
+    def test_inet_s_entries_without_their_timestamps(self):
+        entries = parse(INET_STORE_SLICE, "store.json")
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"simulations\.csv: the CSV file cannot hold the timestamp of 23 entries \(examples/adhoc/hostautoconf .*and 20 more\): a CSV file has no timestamps"):
+            formats.format_fingerprint_store(formats.FingerprintStoreFile("simulations.csv"), entries)
+        for entry in entries:
+            del entry["timestamp"]
+        text = formats.format_fingerprint_store(formats.FingerprintStoreFile("simulations.csv"), entries)
+        self.assertIn("-f ethernet-nonstandardspeed.ini -c General -r '$datarate==5Gbps   && $duplex==false', 5s", text)
+        self.assertEqual(parse_csv(text)[1], entries)
+
+    def test_what_a_csv_file_cannot_hold(self):
+        for fields, pattern in [(dict(itervars="$repetition==1"), r"the itervars of 1 entries .*: a CSV file has no itervars, and reading it gives \$repetition==0"),
+                                (dict(run_number="5"), r"the run_number of 1 entries .*: a CSV file gives an integer run number for it"),
+                                (dict(sim_time_limit=None), r"the sim_time_limit of 1 entries .*: an empty limit of a CSV file is the limit of the ini file"),
+                                (dict(tags=["two words"]), r"the tags of 1 entries .*: the tags of a CSV row are separated by spaces"),
+                                (dict(tags=["a,b"]), r"the tags of 1 entries"),
+                                (dict(config="A#B"), r"the config of 1 entries .*: the reader of a CSV file strips the spaces at its ends, and cuts a line at its first #"),
+                                (dict(notes=["two\nlines"]), r"the notes of 1 entries"),
+                                (dict(other="x"), r"the other of 1 entries .*: a CSV file has no column for it"),
+                                (dict(working_directory="/x"), r"the working_directory of 1 entries .*: a CSV file spells it /x/")]:
+            with self.subTest(fields=fields):
+                entry = make_entry(**fields)
+                del entry["timestamp"]
+                with self.assertRaisesRegex(formats.FingerprintStoreError, r"simulations\.csv: the CSV file cannot hold " + pattern):
+                    formats.format_fingerprint_store(formats.FingerprintStoreFile("simulations.csv"), [entry])
+
+    def test_a_csv_file_is_not_a_store(self):
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"simulations\.csv: a CSV file is not a fingerprint store; convert it"):
+            self.make_store("simulations.csv")
+        self.assertEqual(formats.get_store_file_syntax("with-veins.csv.off", explicit=True), "csv")
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"with-veins\.csv\.off: unknown kind of fingerprint store file"):
+            formats.get_store_file_syntax("with-veins.csv.off")
 
 if __name__ == "__main__":
     unittest.main()

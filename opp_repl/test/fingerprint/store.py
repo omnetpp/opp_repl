@@ -18,6 +18,9 @@ class FingerprintStore:
     ingredients), read from a store file and written back into it (see :py:mod:`opp_repl.test.fingerprint.formats`).
     """
     def __init__(self, simulation_project, file_name):
+        if get_store_file_syntax(file_name) == "csv":
+            # CSV is an exchange format: the store keeps no timestamps and no other field in it
+            raise FingerprintStoreError(f"{file_name}: a CSV file is not a fingerprint store; convert it into a JSON or YAML store with opp_convert_fingerprint_store")
         self.simulation_project = simulation_project
         self.file_name = file_name
         self.store_file = None

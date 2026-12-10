@@ -8,12 +8,19 @@ can hold them in two layouts, each in JSON or YAML:
 - grouped: one record for each run and limit, which holds the fingerprints of all its ingredients, and leaves out
   the fields that have their default value
 
-The module checks every file it reads: the types of the fields, and that no two entries have the same key.
+It also reads and writes the CSV files of the fingerprint tests of former runners (Simu5G's, and INET's before),
+one row for each run and limit, for the conversion of such files; a store file is never a CSV file.
+
+The module checks every file it reads: the types of the fields, and that no two entries have the same key. A writer
+that cannot hold some information of the entries stops with an error that names the entries and the fields.
 """
 
 import copy
+import csv
+import io
 import json
 import os
+import re
 import shlex
 
 __sphinx_mock__ = True # ignore this module in documentation
@@ -62,10 +69,10 @@ class FingerprintStoreFile:
     Parameters:
         path (string): the path of the file.
 
-        syntax (string): ``json`` or ``yaml``; the default comes from the extension of the path.
+        syntax (string): ``json``, ``yaml`` or ``csv``; the default comes from the extension of the path.
 
         layout (string): ``unrolled`` or ``grouped``; the default of a new file is ``unrolled`` in JSON, as INET's
-            store, and ``grouped`` in YAML.
+            store, and ``grouped`` in YAML. A CSV file is grouped: it has one row for each run and limit.
 
         sorted (bool): True if the file was in the sort order of its layout: the writer sorts the entries of such a
             file, and keeps the order of the entries of another file.
@@ -77,7 +84,7 @@ class FingerprintStoreFile:
     def __init__(self, path, syntax=None, layout=None, sorted=True, notes=None, trailing_notes=None):
         self.path = path
         self.syntax = syntax or get_store_file_syntax(path)
-        self.layout = layout or ("unrolled" if self.syntax == "json" else "grouped")
+        self.layout = "grouped" if self.syntax == "csv" else layout or ("unrolled" if self.syntax == "json" else "grouped")
         self.sorted = sorted
         self.notes = notes or []
         self.trailing_notes = trailing_notes or []
@@ -85,14 +92,19 @@ class FingerprintStoreFile:
     def __repr__(self):
         return f"FingerprintStoreFile({self.path!r}, syntax={self.syntax!r}, layout={self.layout!r}, sorted={self.sorted!r})"
 
-def get_store_file_syntax(path):
-    """Returns the syntax of a store file from the extension of its name: ``json`` or ``yaml``."""
+def get_store_file_syntax(path, explicit=False):
+    """
+    Returns the syntax of a store file from the extension of its name: ``json``, ``yaml`` or ``csv``. With
+    *explicit*, a file named by the user, a name such as ``with-veins.csv.off`` is also a CSV file.
+    """
     name = os.path.basename(path)
     if name.endswith(".json"):
         return "json"
     if name.endswith(".yaml") or name.endswith(".yml"):
         return "yaml"
-    raise FingerprintStoreError(f"{path}: unknown kind of fingerprint store file, the name must end with .json, .yaml or .yml")
+    if name.endswith(".csv") or (explicit and ".csv." in name):
+        return "csv"
+    raise FingerprintStoreError(f"{path}: unknown kind of fingerprint store file, the name must end with .json, .yaml, .yml or .csv")
 
 def get_entry_key(entry):
     """Returns the key of a store entry: no two entries of a store have the same key."""
@@ -375,19 +387,196 @@ def _read_store_data(data, store_file):
     store_file.layout = "unrolled"
     return _read_unrolled_entries(data, store_file)
 
-def parse_fingerprint_store(text, path, syntax=None):
+# the columns of a CSV file, as the header line of Simu5G's CSV files names them
+CSV_COLUMNS = ["workingdir", "args", "simtimelimit", "fingerprint", "expected result", "tags"]
+# the comment line that names the columns: the CSV writer writes its own
+_CSV_HEADER_PATTERN = re.compile(r"(workingdir|working directory)\s*,", re.IGNORECASE)
+# the run of an args column that is a number; another run is an iteration-variable filter
+_RUN_NUMBER_PATTERN = re.compile(r"-?[0-9]+")
+_CSV_RUN_OPTIONS = {"-f": "ini_file", "-c": "config", "-r": "run_number"}
+# the opp_run arguments that the store holds in a field of its own
+_CSV_FIELD_OPTIONS = ["--sim-time-limit", "--fingerprint"]
+
+def _parse_csv_args(args, fail):
+    try:
+        tokens = shlex.split(args)
+    except ValueError as e:
+        fail(f"the args column {args!r} does not parse: {e}")
+    if tokens and not tokens[0].startswith("-"):
+        fail(f"the args column starts with a program name, {tokens[0]!r}: the store runs the simulations of its project")
+    fields = dict()
+    append_args = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token in _CSV_RUN_OPTIONS:
+            field = _CSV_RUN_OPTIONS[token]
+            if field in fields:
+                fail(f"the args column has a second {token}")
+            if index + 1 == len(tokens):
+                fail(f"the args column has {token} without a value")
+            fields[field] = tokens[index + 1]
+            index += 2
+        else:
+            if any(token == option or token.startswith(option + "=") for option in _CSV_FIELD_OPTIONS):
+                fail(f"the args column has {token}, which the store holds in a field of its own")
+            # the other arguments in their order, for example --warmup-period=0s
+            append_args.append(token)
+            index += 1
+    run = fields.get("run_number", "0")
+    # -r may also be an iteration-variable filter, such as "$distance=100  && $repetition=0", which stays as it is
+    run_number = int(run) if _RUN_NUMBER_PATTERN.fullmatch(run) else run
+    return fields.get("ini_file", "omnetpp.ini"), fields.get("config", "General"), run_number, append_args
+
+def _read_csv_entries(text, store_file, get_ini_sim_time_limit=None):
+    path = store_file.path
+    entries = []
+    notes = []
+    has_header = False
+    has_row = False
+    for line_number, line in enumerate(text.splitlines(), 1):
+        location = f"line {line_number}"
+        def fail(message):
+            raise FingerprintStoreError(f"{path}: {location}: {message}")
+        # a comment goes from the first # to the end of the line, as in the runners that read these files
+        content, hash_sign, comment = line.partition("#")
+        comment = comment.strip()
+        if not content.strip():
+            if not hash_sign:
+                continue
+            if _CSV_HEADER_PATTERN.match(comment):
+                # the comments above the header line are the comments of the file, as the writer writes them
+                if not has_header and not has_row:
+                    store_file.notes = notes
+                    notes = []
+                has_header = True
+            else:
+                notes.append(comment)
+            continue
+        if not has_row and not has_header:
+            # without a header line, the comments before the first row are the comments of the file
+            store_file.notes = notes
+            notes = []
+        has_row = True
+        # a comment at the end of the row is a comment of the row, after those of the lines above it
+        row_notes = notes + ([comment] if hash_sign else [])
+        notes = []
+        columns = [column.strip() for column in next(csv.reader([content], delimiter=",", quotechar='"', skipinitialspace=True))]
+        if len(columns) != len(CSV_COLUMNS):
+            fail(f"a row has {len(CSV_COLUMNS)} columns ({', '.join(CSV_COLUMNS)}), not {len(columns)}")
+        working_directory, args, sim_time_limit, fingerprints, test_result, tags = columns
+        working_directory = working_directory.strip("/")
+        ini_file, config, run_number, append_args = _parse_csv_args(args, fail)
+        if test_result not in TEST_RESULTS:
+            fail(f"the expected result must be one of {', '.join(TEST_RESULTS)}, not {test_result!r}")
+        if not sim_time_limit:
+            # an empty limit is the limit of the config in its ini file, which the store names: the runner cannot run
+            # an entry without one (INET plan)
+            if get_ini_sim_time_limit is None:
+                fail("the row has no sim-time limit, and there is no simulation project to take it from the ini file")
+            sim_time_limit = get_ini_sim_time_limit(working_directory, ini_file, config)
+            if sim_time_limit is None:
+                fail(f"neither the row nor the ini file has a sim-time limit for {working_directory} -f {ini_file} -c {config}")
+        if not fingerprints:
+            fail("the row has no fingerprint")
+        for fingerprint_text in fingerprints.split(";"):
+            fingerprint, slash, ingredients = fingerprint_text.strip().partition("/")
+            if not slash or not fingerprint or not ingredients:
+                fail(f"a fingerprint is a value and its ingredients, such as 9f17-605d/tplx, not {fingerprint_text.strip()!r}")
+            entry = FingerprintStoreEntry({"working_directory": working_directory, "ini_file": ini_file, "config": config, "run_number": run_number,
+                                           "sim_time_limit": sim_time_limit, "test_result": test_result, "ingredients": ingredients, "fingerprint": fingerprint,
+                                           "itervars": RECORD_DEFAULTS["itervars"]}, store_file, location)
+            for field, value in [("append_args", append_args), ("tags", tags.split()), ("notes", row_notes)]:
+                if value:
+                    entry[field] = list(value)
+            check_entry_fields(entry, store_file.syntax)
+            entries.append(entry)
+    if has_row:
+        store_file.trailing_notes = notes
+    else:
+        store_file.notes += notes
+    return entries
+
+def _get_csv_column(value):
+    # the quoting of the csv module, with " as the quote character, as Simu5G's runner reads it
+    return '"' + value.replace('"', '""') + '"' if "," in value or '"' in value else value
+
+def _check_csv_entries(store_file, entries):
+    problems = dict() # (field, problem) -> entries
+    def check(condition, field, problem):
+        if not condition:
+            problems.setdefault((field, problem), []).append(entry)
+    def is_plain(value):
+        # the CSV reader strips the columns and the comments, and cuts a line at its first #
+        return "#" not in value and "\n" not in value and "\r" not in value and value == value.strip()
+    for entry in entries:
+        check("timestamp" not in entry, "timestamp", "a CSV file has no timestamps")
+        check(entry["itervars"] == RECORD_DEFAULTS["itervars"], "itervars", f"a CSV file has no itervars, and reading it gives {RECORD_DEFAULTS['itervars']}")
+        check(entry["sim_time_limit"] is not None, "sim_time_limit", "an empty limit of a CSV file is the limit of the ini file")
+        check(not isinstance(entry["run_number"], str) or not _RUN_NUMBER_PATTERN.fullmatch(entry["run_number"]), "run_number", "a CSV file gives an integer run number for it")
+        for field in entry:
+            check(field in ENTRY_FIELDS or field in LIST_FIELDS, field, "a CSV file has no column for it")
+        working_directory = entry["working_directory"]
+        check(is_plain(working_directory) and working_directory and working_directory == working_directory.strip("/"), "working_directory", "a CSV file spells it /x/, and the reader strips the slashes")
+        for field in ["ini_file", "config", "sim_time_limit", "ingredients", "fingerprint"] + (["run_number"] if isinstance(entry["run_number"], str) else []):
+            check(entry[field] is None or is_plain(entry[field]), field, "the reader of a CSV file strips the spaces at its ends, and cuts a line at its first #")
+        check("/" not in entry["fingerprint"] and ";" not in entry["fingerprint"] and ";" not in entry["ingredients"], "fingerprint", "a CSV file separates the fingerprints with ; and a value from its ingredients with /")
+        check(all(is_plain(arg) and arg for arg in entry.get("append_args", [])), "append_args", "the reader of a CSV file cuts a line at its first #")
+        check(all(tag and is_plain(tag) and "," not in tag and len(tag.split()) == 1 for tag in entry.get("tags", [])), "tags", "the tags of a CSV row are separated by spaces, and have no comma")
+        check(all("\n" not in note and "\r" not in note and note == note.strip() and not _CSV_HEADER_PATTERN.match(note) for note in entry.get("notes", [])), "notes",
+              "a note of a CSV file is a comment line, without the spaces at its ends, which does not name the columns")
+    for name, notes in [("notes", store_file.notes), ("trailing_notes", store_file.trailing_notes)]:
+        for note in notes:
+            if "\n" in note or "\r" in note or note != note.strip() or _CSV_HEADER_PATTERN.match(note):
+                problems.setdefault((name, "a note of a CSV file is a comment line, without the spaces at its ends, which does not name the columns"), [])
+    if problems:
+        messages = []
+        for (field, problem), problem_entries in problems.items():
+            if problem_entries:
+                described = ", ".join(get_entry_description(entry) for entry in problem_entries[:3]) + (f" and {len(problem_entries) - 3} more" if len(problem_entries) > 3 else "")
+                messages.append(f"the {field} of {len(problem_entries)} entries ({described}): {problem}")
+            else:
+                messages.append(f"the {field} of the file: {problem}")
+        raise FingerprintStoreError(f"{store_file.path}: the CSV file cannot hold " + "; ".join(messages))
+
+def _format_csv(store_file, entries):
+    _check_csv_entries(store_file, entries)
+    rows = []
+    for fields, record_entries in get_grouped_records(entries):
+        args = shlex.join(["-f", fields["ini_file"], "-c", fields["config"], "-r", str(fields["run_number"])] + fields.get("append_args", []))
+        fingerprints = ";".join(entry["fingerprint"] + "/" + entry["ingredients"] for entry in record_entries)
+        # the working directory spelled as in Simu5G's files, where the runner takes /x/ as relative to the root
+        columns = ["/" + fields["working_directory"] + "/", args, fields["sim_time_limit"], fingerprints, fields["test_result"], " ".join(fields.get("tags", []))]
+        rows.append((fields.get("notes", []), [_get_csv_column(column) for column in columns]))
+    header = ["# " + CSV_COLUMNS[0]] + CSV_COLUMNS[1:]
+    widths = [max(len(columns[index]) for columns in [header] + [columns for _, columns in rows]) for index in range(len(CSV_COLUMNS))]
+    def format_row(columns):
+        # the columns aligned, as in Simu5G's files
+        return ("".join((column + ",").ljust(width + 2) for column, width in zip(columns[:-1], widths)) + columns[-1]).rstrip()
+    def format_note(note):
+        return "# " + note if note else "#"
+    lines = [format_note(note) for note in store_file.notes] + [format_row(header)]
+    for notes, columns in rows:
+        lines += [format_note(note) for note in notes]
+        lines.append(format_row(columns))
+    lines += [format_note(note) for note in store_file.trailing_notes]
+    return "\n".join(lines) + "\n"
+
+def parse_fingerprint_store(text, path, syntax=None, get_ini_sim_time_limit=None):
     """
     Returns the :py:class:`FingerprintStoreFile` and the entries of the text of a store file. *path* names the file
     in the errors, and its extension gives the syntax, unless *syntax* is given. The content of the file gives its
     layout: a mapping with ``format: opp-fingerprint-store``, or records with ``fingerprints``, are the grouped
-    layout; entries with ``ingredients`` and ``fingerprint`` are the unrolled layout.
+    layout; entries with ``ingredients`` and ``fingerprint`` are the unrolled layout. A CSV file is grouped, and
+    *get_ini_sim_time_limit(working_directory, ini_file, config)* gives the limit of a row without one.
     """
     store_file = FingerprintStoreFile(path, syntax=syntax)
-    if store_file.syntax == "json":
-        data = _load_json(text, path)
+    if store_file.syntax == "csv":
+        store_file.layout = "grouped"
+        entries = _read_csv_entries(text, store_file, get_ini_sim_time_limit)
     else:
-        data = _load_yaml(text, path)
-    entries = _read_store_data(data, store_file)
+        data = _load_json(text, path) if store_file.syntax == "json" else _load_yaml(text, path)
+        entries = _read_store_data(data, store_file)
     check_store_entries(entries)
     # a file in the sort order of its layout is written sorted, as INET's store (INET plan D2); another file keeps
     # its order, for example the rows of Simu5G's CSV files, which are grouped by area (decision D4)
@@ -461,6 +650,8 @@ def format_fingerprint_store(store_file, entries):
     if store_file.sorted:
         # a total sort order and a fixed field order: the same entries always give the same file
         entries = sorted(entries, key=get_sort_key_function(store_file.layout))
+    if store_file.syntax == "csv":
+        return _format_csv(store_file, entries)
     if store_file.layout == "unrolled":
         if store_file.notes or store_file.trailing_notes:
             raise FingerprintStoreError(f"{store_file.path}: the unrolled layout has no place for the notes of the file: {(store_file.notes + store_file.trailing_notes)[0]!r}")
@@ -477,11 +668,11 @@ def format_fingerprint_store(store_file, entries):
     else:
         return _dump_yaml(data)
 
-def read_fingerprint_store_file(path):
+def read_fingerprint_store_file(path, syntax=None, get_ini_sim_time_limit=None):
     """Returns the :py:class:`FingerprintStoreFile` and the entries of a store file."""
     with open(path, "r", encoding="utf-8") as file:
         text = file.read()
-    return parse_fingerprint_store(text, path)
+    return parse_fingerprint_store(text, path, syntax=syntax, get_ini_sim_time_limit=get_ini_sim_time_limit)
 
 def write_fingerprint_store_file(store_file, entries):
     """Writes the entries into the file of *store_file*, in its syntax and layout."""
