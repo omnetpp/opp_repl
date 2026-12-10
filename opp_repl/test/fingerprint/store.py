@@ -86,29 +86,6 @@ class FingerprintStore:
     def set_entries(self, entries):
         self.entries = entries
 
-    def get_latest_entries(self):
-        latest_entries = []
-        for entry in self.entries:
-            found = False
-            new_latest_entries = []
-            for latest_entry in latest_entries:
-                if entry["working_directory"] == latest_entry["working_directory"] and \
-                   entry["ini_file"] == latest_entry["ini_file"] and \
-                   entry["config"] == latest_entry["config"] and \
-                   entry["run_number"] == latest_entry["run_number"] and \
-                   entry["sim_time_limit"] == latest_entry["sim_time_limit"] and \
-                   entry["ingredients"] == latest_entry["ingredients"]:
-                    if entry["timestamp"] < latest_entry["timestamp"]:
-                        found = True
-                        new_latest_entries.append(latest_entry)
-                else:
-                    new_latest_entries.append(latest_entry)
-            latest_entries = new_latest_entries
-            if not found:
-                new_latest_entries.append(entry)
-        latest_entries.sort(key=_get_entry_sort_key)
-        return latest_entries
-    
     def find_entry(self, **kwargs):
         result = self.filter_entries(**kwargs)
         return result[0] if len(result) == 1 else None
