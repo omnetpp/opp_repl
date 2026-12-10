@@ -60,6 +60,9 @@ class FingerprintStore:
 
     def write(self):
         entries = self.get_entries()
+        # the checks of the reader: a file that they would refuse is not written
+        for entry in entries:
+            check_entry_fields(entry, self.get_entry_file(entry).syntax)
         # find_entry() finds no entry of a key that two entries have, so such a file would break the next update
         check_store_entries(entries)
         for store_file in self.store_files:
@@ -123,8 +126,11 @@ class FingerprintStore:
     def set_fingerprint(self, fingerprint, **kwargs):
         self.get_entry(**kwargs)["fingerprint"] = fingerprint
 
-    def insert_fingerprint(self, fingerprint, ingredients="tplx", test_result=None, working_directory=os.getcwd(), ini_file="omnetpp.ini", config="General", run_number=0, sim_time_limit=None, itervars="$repetition==0", timestamp=None):
-        # assert test_result == "ERROR" or sim_time_limit is not None
+    def insert_fingerprint(self, fingerprint, ingredients="tplx", test_result="PASS", working_directory=os.getcwd(), ini_file="omnetpp.ini", config="General", run_number=0, sim_time_limit=None, itervars="$repetition==0", timestamp=None):
+        # the test result of a new fingerprint is PASS unless the caller tells otherwise: update_fingerprint() passes
+        # its test_result, None if the caller gives none, which also finds an entry of any test result
+        if test_result is None:
+            test_result = "PASS"
         entries = self.get_entries()
         run_key = (working_directory, ini_file, config, run_number)
         run_indices = [index for index, entry in enumerate(entries) if get_entry_key(entry)[:4] == run_key]

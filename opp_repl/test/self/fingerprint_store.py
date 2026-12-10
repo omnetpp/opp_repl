@@ -612,6 +612,22 @@ class TimestampTestCase(StoreFileTestCase):
                 store.insert_fingerprint("1111-1111", test_result="PASS", **ENTRY_KEY)
                 self.assertEqual("timestamp" in store.get_entries()[0], has_timestamp)
 
+class InsertTestCase(StoreFileTestCase):
+    def test_a_new_entry_without_a_test_result_passes(self):
+        store = self.make_store("store.json")
+        store.insert_fingerprint("1111-1111", ingredients="tplx", **ENTRY_KEY)
+        store.update_fingerprint("2222-2222", ingredients="~tNl", **ENTRY_KEY)
+        store.write()
+        self.assertEqual([entry["test_result"] for entry in self.make_store("store.json").get_entries()], ["PASS", "PASS"])
+
+    def test_a_store_that_the_reader_would_refuse_is_not_written(self):
+        self.write_file("store.json", INET_STORE_SLICE)
+        store = self.make_store("store.json")
+        store.get_entries()[0]["config"] = 5
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"store\.json: entry 1 .*: config must be a string, not 5"):
+            store.write()
+        self.assertEqual(self.read_file("store.json"), INET_STORE_SLICE)
+
 class AppendArgsCheckTestCase(StoreFileTestCase):
     def test_the_ingredients_of_a_run_and_limit_have_the_same_arguments(self):
         self.write_file("store.json", json.dumps([make_entry(append_args=["--warmup-period=0s"]), make_entry("~tNl")]))
