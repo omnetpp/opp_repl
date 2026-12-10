@@ -1,12 +1,10 @@
-import json
 import logging
 import os
-import shlex
-import subprocess
 import time
 
 from opp_repl.common import *
 from opp_repl.simulation.project import *
+from opp_repl.test.fingerprint.formats import *
 
 __sphinx_mock__ = True # ignore this module in documentation
 
@@ -14,61 +12,37 @@ _logger = logging.getLogger(__name__)
 
 _correct_fingerprint_stores = dict()
 
-_entry_keys = ["working_directory", "ini_file", "config", "run_number", "sim_time_limit", "test_result", "ingredients", "fingerprint", "timestamp", "itervars"]
-
-def _get_entry_sort_key(entry):
-    # run_number is an int or an iteration-variable filter string, and sim_time_limit
-    # can be None, so neither may meet a value of another type in the comparison
-    run_number = entry["run_number"]
-    sim_time_limit = entry["sim_time_limit"]
-    return (entry["working_directory"], entry["ini_file"], entry["config"],
-            (0, run_number, "") if isinstance(run_number, int) else (1, 0, str(run_number)),
-            entry["ingredients"], (sim_time_limit is not None, sim_time_limit or ""))
-
-def get_entry_key(entry):
-    """Returns the key of a store entry: the entries of a store are unique by it."""
-    return (entry["working_directory"], entry["ini_file"], entry["config"], entry["run_number"], entry["sim_time_limit"], entry["ingredients"])
-
-def get_entry_description(entry):
-    """Returns the key of a store entry as text, for example ``examples/x -f omnetpp.ini -c General -r 0 10s tplx``."""
-    return f"{entry['working_directory']} -f {entry['ini_file']} -c {entry['config']} -r {shlex.quote(str(entry['run_number']))} {entry['sim_time_limit']} {entry['ingredients']}"
-
-def check_unique_entries(entries, file_name):
-    """Raises an exception if two entries have the same key: the store could then update neither of them."""
-    indices = dict()
-    for index, entry in enumerate(entries):
-        key = get_entry_key(entry)
-        if key in indices:
-            raise Exception(f"{file_name}: entries {indices[key] + 1} and {index + 1} are both the entry of {get_entry_description(entry)}: remove one of them")
-        indices[key] = index
-
 class FingerprintStore:
+    """
+    The correct fingerprints of a simulation project: a list of entries, one for each (run, sim-time limit,
+    ingredients), read from a store file and written back into it (see :py:mod:`opp_repl.test.fingerprint.formats`).
+    """
     def __init__(self, simulation_project, file_name):
         self.simulation_project = simulation_project
         self.file_name = file_name
+        self.store_file = None
         self.entries = None
 
     def read(self):
         _logger.info(f"Reading fingerprints from {self.file_name}")
-        file = open(self.file_name, "r")
-        entries = json.load(file)
-        file.close()
-        # find_entry() finds no entry of a key that two entries have, so an update would insert a third one
-        check_unique_entries(entries, self.file_name)
-        self.entries = entries
+        self.store_file, self.entries = read_fingerprint_store_file(self.file_name)
 
     def write(self):
-        # a total sort order and a fixed key order: the same entries always give the same file
-        self.get_entries().sort(key=_get_entry_sort_key)
+        if self.store_file is None:
+            self.store_file = FingerprintStoreFile(self.file_name)
+        entries = self.get_entries()
+        # find_entry() finds no entry of a key that two entries have, so such a file would break the next update
+        check_store_entries(entries)
+        if self.store_file.sorted:
+            entries.sort(key=get_unrolled_sort_key)
         _logger.info(f"Writing fingerprints to {self.file_name}")
-        file = open(self.file_name, "w")
-        json.dump([{**{key: entry[key] for key in _entry_keys if key in entry}, **entry} for entry in self.entries], file, indent=True)
-        file.close()
+        write_fingerprint_store_file(self.store_file, entries)
 
     def ensure(self):
         if os.path.exists(self.file_name):
             self.read()
         else:
+            self.store_file = FingerprintStoreFile(self.file_name)
             self.entries = []
             self.write()
 
@@ -76,6 +50,7 @@ class FingerprintStore:
         self.entries = []
 
     def reset(self):
+        self.store_file = None
         self.entries = None
 
     def get_entries(self):
@@ -120,7 +95,7 @@ class FingerprintStore:
 
     def insert_fingerprint(self, fingerprint, ingredients="tplx", test_result=None, working_directory=os.getcwd(), ini_file="omnetpp.ini", config="General", run_number=0, sim_time_limit=None, itervars="$repetition==0", timestamp=None):
         # assert test_result == "ERROR" or sim_time_limit is not None
-        self.get_entries().append({"working_directory": working_directory,
+        self.get_entries().append(FingerprintStoreEntry({"working_directory": working_directory,
                                    "ini_file": ini_file,
                                    "config": config,
                                    "run_number": run_number,
@@ -129,7 +104,7 @@ class FingerprintStore:
                                    "ingredients": ingredients,
                                    "fingerprint": fingerprint,
                                    "timestamp": time.time() if timestamp is None else timestamp,
-                                   "itervars": itervars})
+                                   "itervars": itervars}, self.store_file))
 
     def update_fingerprint(self, fingerprint, timestamp=None, **kwargs):
         entry = self.find_entry(**kwargs)

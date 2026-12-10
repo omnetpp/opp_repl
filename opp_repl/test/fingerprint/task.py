@@ -297,7 +297,8 @@ def select_fingerprint_by_sim_time_limit(fingerprint_entries, largest):
     sim_time_limits.sort(reverse=largest, key=lambda sim_time_limit: convert_to_seconds(sim_time_limit) if sim_time_limit is not None else 0)
     smallest_sim_time_limit = sim_time_limits[0]
     sorted_fingerprint_entries = list(filter(lambda fingerprint_entry: fingerprint_entry["sim_time_limit"] == smallest_sim_time_limit, fingerprint_entries))
-    sorted_fingerprint_entries.sort(reverse=True, key=lambda fingerprint_entry: fingerprint_entry["timestamp"])
+    # a store without timestamps holds one entry of a limit, and the newest entry wins in a store with them
+    sorted_fingerprint_entries.sort(reverse=True, key=lambda fingerprint_entry: fingerprint_entry.get("timestamp", 0))
     return sorted_fingerprint_entries[0]
 
 def select_fingerprint_with_smallest_sim_time_limit(fingerprint_entries):
