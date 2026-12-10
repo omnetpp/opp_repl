@@ -2,8 +2,9 @@
 
 Fingerprint tests detect unintended behavioral changes by comparing a
 hash of selected simulation state (trajectory, packet counts, etc.)
-against stored baseline values.  The baseline is kept in a JSON store
-file configured via the `fingerprint_store` project parameter.
+against stored baseline values.  The baseline is kept in a store of one or
+more JSON or YAML files, configured via the `fingerprint_store` project
+parameter.
 
 ## Python API
 
@@ -225,24 +226,124 @@ store.
 
 ### The fingerprint store
 
-Baselines are persisted in a JSON file (the path is set by the
-`fingerprint_store` project parameter).  Each entry records:
+The store holds one entry for each run, `sim_time_limit` and ingredient
+string.  Each entry has these fields:
 
-- **`working_directory`**, **`ini_file`**, **`config`**, **`run_number`** — identify the simulation run
+- **`working_directory`**, **`ini_file`**, **`config`**, **`run_number`** — identify the simulation run; `run_number` is a number, or an iteration-variable filter such as `"$datarate==10Mbps && $repetition==0"`
+- **`itervars`** — the iteration variables of the run (usually `"$repetition==0"`)
 - **`sim_time_limit`** — the simulation time limit used when the fingerprint was recorded
 - **`ingredients`** — the ingredient string (e.g. `"tplx"`)
 - **`fingerprint`** — the hash value (e.g. `"856a-c13d"`)
-- **`test_result`** — the expected test outcome (usually `"PASS"`)
-- **`timestamp`** — when the value of the entry last changed
+- **`test_result`** — the expected test outcome: `"PASS"` (usually), `"FAIL"` or `"ERROR"`
+- **`timestamp`** — when the value of the entry last changed, in a file that keeps timestamps (see below)
+
+An entry can also have these fields, each a list of strings:
+
+- **`append_args`** — extra `opp_run` arguments of the run, for example
+  `["--warmup-period=0s"]`.  The test and the update pass them to each
+  simulation of the run, before the arguments of `--append-args`.  The
+  ingredients of one run and limit are checked in one simulation, so their
+  entries must have the same `append_args`.
+- **`tags`** — labels of the run, for example `["radio", "d2d"]`, which the
+  tag filters select (see below)
+- **`notes`** — comments on the entry
+
+The store keeps any other field of an entry: it reads the field, and writes
+it back.
 
 An entry without a `sim_time_limit` cannot be reproduced.  The test reports
-it as an unexpected `ERROR`, and does not run it.  The CSV importer
-(`opp_repl.test.fingerprint.old`) therefore takes an empty CSV limit from
-the INI file.
+it as an unexpected `ERROR`, and does not run it.  The converter (see below)
+therefore takes the limit of a CSV row without one from the INI file.
 
-`store.write()` sorts the entries and writes the keys of each entry in one
-fixed order, so the same entries always give the same file.  A project that
-keeps its store in git then sees only the changed values in a diff.
+#### Store files
+
+The `fingerprint_store` project parameter names a JSON (`.json`) or YAML
+(`.yaml`, `.yml`) file, relative to the project root, or a list of such
+files:
+
+```python
+fingerprint_store=["tests/fingerprint/simulations.yaml", "tests/fingerprint/simulations_d2d.yaml"]
+```
+
+With several files, each entry stays in its own file when the store writes
+them back.  A new entry goes into the file of the other entries of its run,
+or else into the first file.  No two files can hold the same entry.
+
+A new entry of a stored run gets the `append_args` and the `tags` of the
+run, so that an update with a new ingredient or a new limit runs the
+simulation as before.
+
+A file holds its entries in one of two layouts.  The store tells them apart
+by the content of the file:
+
+- **unrolled** — one item for each entry, with all its fields.  INET's
+  `tests/fingerprint/store.json` has this layout:
+
+  ```json
+  [
+   {
+    "working_directory": "examples/adhoc/hostautoconf",
+    "ini_file": "omnetpp.ini",
+    "config": "General",
+    "run_number": 0,
+    "sim_time_limit": "100s",
+    "test_result": "PASS",
+    "ingredients": "tplx",
+    "fingerprint": "ccfa-931a",
+    "timestamp": 1795460115.3316286,
+    "itervars": "$repetition==0"
+   },
+   ...
+  ]
+  ```
+
+- **grouped** — one record for each run and limit, with the fingerprints of
+  all its ingredients, one on each line.  A record leaves out a field that has
+  its default value: `ini_file: omnetpp.ini`, `run_number: 0`,
+  `test_result: PASS` and `itervars: $repetition==0`.
+
+  ```yaml
+  format: opp-fingerprint-store
+  version: 1
+  records:
+  - working_directory: simulations/lte/d2d_multihop
+    config: MultihopD2D
+    sim_time_limit: 1.5s
+    append_args: [--warmup-period=0s]
+    tags: [radio]
+    fingerprints:
+      tplx: 9f17-605d
+      tilx: 38a7-1d23
+      ~tNl: 79d7-72ec
+      sz: b0ab-80ed
+  ```
+
+  A record with timestamps has one `timestamp` if all its ingredients have
+  the same one, and else a `timestamps` mapping from the ingredients to
+  their timestamps.  The file can also have `notes` before its records, and
+  `trailing_notes` after them.
+
+The store checks each file when it reads it.  It stops with an error that
+names the file and the entry if a field has the wrong type, if two entries
+have the same run, limit and ingredients, if two entries of one run and
+limit have different `append_args`, or if the file mixes the two layouts.
+In a YAML file, quote a value that YAML reads as another type than a
+string, such as a config named `"No"`; the error says so.
+
+The store writes each file back in the syntax and the layout it was read
+in, and writes the fields of each entry in one fixed order:
+
+- A file whose entries are sorted is written sorted, so the same entries
+  always give the same file.  A project that keeps its store in git then
+  sees only the changed values in a diff.
+- A file in another order, for example one grouped by area by hand, keeps
+  its order.  A new entry goes after the other ingredients of its run and
+  limit, or else after the last entry of its working directory in the file,
+  or else at the end.
+- An update sets the timestamp of an entry only in a file that keeps
+  timestamps: a file that has any, as INET's store, or a new unrolled file.
+  An update thus adds no timestamp to a file without them, such as one
+  converted from a CSV file.
 
 You can query or manipulate the store directly:
 
@@ -266,6 +367,87 @@ remove_extra_correct_fingerprints(simulation_project=inet_project)
 ```
 
 After any direct modifications, call `store.write()` to persist the changes.
+
+### Selecting runs by their tags
+
+`tag_filter` and `exclude_tag_filter` select runs by the `tags` of the run in
+the store.  They are regular expressions that search the tags of a run,
+separated by spaces:
+
+```python
+# the runs tagged radio, without those tagged d2d
+run_fingerprint_tests(simulation_project=simu5g_project,
+                      tag_filter=r"\bradio\b", exclude_tag_filter=r"\bd2d\b")
+```
+
+A run without tags matches no `tag_filter`.  The update takes the same
+filters.
+
+### Converting store files
+
+`opp_convert_fingerprint_store` converts store files into a store file of
+another syntax or layout:
+
+```bash
+# INET's store into the grouped layout, in YAML
+opp_convert_fingerprint_store tests/fingerprint/store.json -o store.yaml --layout grouped
+
+# and back: the same bytes as the original store.json
+opp_convert_fingerprint_store store.yaml -o store.json --layout unrolled
+
+# a CSV file of a former runner, such as Simu5G's, into a store file
+opp_convert_fingerprint_store tests/fingerprint/simulations.csv -o tests/fingerprint/simulations.yaml
+# Wrote tests/fingerprint/simulations.yaml: 696 entries, 174 records, YAML, grouped layout
+```
+
+The extension of a file gives its syntax: `.json`, `.yaml` or `.yml`, or
+`.csv`.  An input named with another suffix after `.csv`, such as
+`with-veins.csv.off`, is also a CSV file.  The output has the layout of the
+inputs, unless `--layout grouped` or `--layout unrolled` is given.
+
+A CSV file has one row for each run and limit, with six columns: the
+working directory, the `opp_run` arguments, the limit, the fingerprints, the
+expected result and the tags.  The converter reads it as follows:
+
+- `-f`, `-c` and `-r` in the arguments give the INI file, the config and the
+  run number.  Every other argument goes into `append_args`.
+- The tags, separated by spaces, go into `tags`.
+- The working directory is written as `/x/`, relative to the project root.
+- A comment line goes into the `notes` of the row below it.  The comments
+  before the line that names the columns become the notes of the file.  The
+  comments after the last row become its trailing notes.
+- An empty limit is the limit of the config in its INI file.  The converter
+  then loads the `.opp` files of the project, as the other commands do
+  (`--load`, `-p`).
+
+The converter loses no information.  If the output cannot hold a field,
+the conversion stops with an error that names the entries and the field,
+and writes nothing.  For example, a CSV file has no timestamps:
+
+```
+store.csv: the CSV file cannot hold the timestamp of 4185 entries (...): a CSV file has no timestamps; drop the field timestamp to convert without it
+```
+
+`--drop FIELD` leaves a field out of the output on purpose.  `--drop notes`
+also leaves out the notes of the files, which the unrolled layout has no
+place for.  A field that every entry has cannot be dropped.  As a last
+check, the converter reads the output back before it writes the file, and
+compares it with the input.
+
+Several inputs go into one output only with `--merge`.  The entries of the
+files then follow each other, and two entries with the same run, limit and
+ingredients stop the conversion.
+
+A script that reads a store file can use `read_fingerprint_store()`.  It
+returns the entries of a file of any syntax and layout, each with the
+fields of the unrolled layout:
+
+```python
+from opp_repl.test.fingerprint import read_fingerprint_store
+entries = read_fingerprint_store("tests/fingerprint/store.yaml")
+```
+
+`convert_fingerprint_store()` is the converter as a Python function.
 
 ### Printing and inspecting stored fingerprints
 
@@ -313,6 +495,8 @@ Both commands also take these options:
   project's; give the option once for each ingredient string.
 - `--stored-only` and `--no-stored-only` — use only the runs with a stored
   fingerprint, or every selected run (see the update result above).
+- `--tag-filter REGEX` and `--exclude-tag-filter REGEX` — select runs by
+  their tags in the store (see above).
 - `--append-args ARGS...` — pass all following arguments to `opp_run`, for
   example `--append-args --fingerprint-modules='**.host[0].**'` to find the
   module where a fingerprint changes.  It must be the last option.

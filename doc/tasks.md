@@ -271,7 +271,8 @@ Each test type has a corresponding `run_*()` entry point and a
 Fingerprint tests verify that the simulation's execution trajectory has not
 changed.  The expected fingerprint (a short hash over selected simulation
 state, e.g. `"a82f-d3c1/tplx"`) is looked up from the project's fingerprint
-store (`fingerprint_store` parameter, default `fingerprint.json`).
+store (`fingerprint_store` parameter, default `fingerprint.json`; one or
+more JSON or YAML files).
 
 ```python
 run_fingerprint_tests(sim_time_limit="1s")

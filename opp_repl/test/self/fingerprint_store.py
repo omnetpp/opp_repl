@@ -734,5 +734,110 @@ class RunnerTestCase(StoreFileTestCase):
         self.assertEqual([(self.get_configs([task]), task.run_append_args) for task in update_tasks],
                          [(["MultihopD2D"], []), (["D2DMulticast-1to2"], []), (["MultiCell-CBR-DL"], [])])
 
+class ConverterTestCase(StoreFileTestCase):
+    """The converter of store files, opp_convert_fingerprint_store, and read_fingerprint_store()."""
+    def convert(self, inputs, output, **kwargs):
+        return formats.convert_fingerprint_store([self.get_path(name) for name in inputs], self.get_path(output), **kwargs)
+
+    def test_inet_s_store_converts_into_every_syntax_and_layout_and_back(self):
+        self.write_file("store.json", INET_STORE_SLICE)
+        entries = formats.read_fingerprint_store(self.get_path("store.json"))
+        for name, layout in [("grouped.yaml", "grouped"), ("grouped.json", "grouped"), ("unrolled.yaml", "unrolled")]:
+            with self.subTest(name=name):
+                self.convert(["store.json"], name, layout=layout)
+                self.assertEqual(formats.read_fingerprint_store(self.get_path(name)), entries)
+                self.convert([name], "back.json", layout="unrolled")
+                self.assertEqual(self.read_file("back.json"), INET_STORE_SLICE)
+        # the output has the layout of the input, unless the layout is given
+        output_file, _ = self.convert(["store.json"], "default.yaml")
+        self.assertEqual(output_file.layout, "unrolled")
+        self.assertIn("ingredients", formats._load_yaml(self.read_file("default.yaml"), "default.yaml")[0])
+
+    def test_simu5g_s_files_merged_into_one(self):
+        for name, text in [("with-veins.csv.off", WITH_VEINS_CSV_OFF), ("simulations.csv", SIMU5G_SIMULATIONS_CSV_SLICE), ("simulations_d2d.csv", SIMU5G_SIMULATIONS_D2D_CSV_SLICE)]:
+            self.write_file(name, text)
+        inputs = ["with-veins.csv.off", "simulations.csv", "simulations_d2d.csv"]
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"3 input files go into one output file only when merged"):
+            self.convert(inputs, "store.yaml")
+        self.assertFalse(os.path.exists(self.get_path("store.yaml")))
+        output_file, entries = self.convert(inputs, "store.yaml", merge=True)
+        # the entries follow each other in the order of the files, and the rows keep their order
+        self.assertEqual(entries, [entry for name in inputs for entry in formats.read_fingerprint_store(self.get_path(name))])
+        self.assertEqual(formats.read_fingerprint_store(self.get_path("store.yaml")), entries)
+        self.assertEqual((output_file.layout, output_file.sorted, output_file.notes), ("grouped", False, ["These simulations are currently excluded from fingerprint tests, because they require Veins."]))
+
+    def test_the_same_entry_in_two_merged_files(self):
+        self.write_file("a.json", json.dumps([make_entry()]))
+        self.write_file("b.yaml", formats.format_fingerprint_store(formats.FingerprintStoreFile("b.yaml"), [make_entry(fingerprint="2222-2222")]))
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"a\.json: entry 1 and .*b\.yaml: record 1 are both the entry of examples/x -f omnetpp\.ini -c General -r 0 10s tplx"):
+            self.convert(["a.json", "b.yaml"], "store.yaml", merge=True)
+
+    def test_the_layout_of_the_output(self):
+        self.write_file("a.json", json.dumps([make_entry()]))
+        self.write_file("b.yaml", formats.format_fingerprint_store(formats.FingerprintStoreFile("b.yaml"), [make_entry(config="B")]))
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"the input files have different layouts, unrolled and grouped: give the layout of the output"):
+            self.convert(["a.json", "b.yaml"], "store.yaml", merge=True)
+        self.assertEqual(self.convert(["a.json", "b.yaml"], "store.yaml", merge=True, layout="grouped")[0].layout, "grouped")
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"store\.csv: a CSV file has the grouped layout"):
+            self.convert(["a.json"], "store.csv", layout="unrolled", drop=["timestamp"])
+        self.assertEqual(self.convert(["a.json"], "store.csv", drop=["timestamp"])[0].layout, "grouped")
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"store\.txt: unknown kind of fingerprint store file"):
+            self.convert(["a.json"], "store.txt")
+
+    def test_a_field_that_the_output_cannot_hold_is_dropped_only_when_asked(self):
+        self.write_file("store.json", INET_STORE_SLICE)
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"simulations\.csv: the CSV file cannot hold the timestamp of 23 entries .*: a CSV file has no timestamps; drop the field timestamp to convert without it"):
+            self.convert(["store.json"], "simulations.csv")
+        self.assertFalse(os.path.exists(self.get_path("simulations.csv")))
+        _, entries = self.convert(["store.json"], "simulations.csv", drop=["timestamp"])
+        self.assertEqual(formats.read_fingerprint_store(self.get_path("simulations.csv")), entries)
+        self.assertFalse(any("timestamp" in entry for entry in entries))
+        for drop, pattern in [(["itervars"], r"itervars cannot be dropped: every entry has it"),
+                              (["timestmap"], r"no entry of .*store\.json has the field timestmap to drop")]:
+            with self.subTest(drop=drop):
+                with self.assertRaisesRegex(formats.FingerprintStoreError, pattern):
+                    self.convert(["store.json"], "store.yaml", drop=drop)
+        # the itervars of a CSV file are always the default, so the hint does not name them
+        self.write_file("itervars.json", json.dumps([make_entry(itervars="$repetition==1")]))
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"reading it gives \$repetition==0; drop the field timestamp to convert without it$"):
+            self.convert(["itervars.json"], "simulations.csv")
+
+    def test_the_notes_of_a_file_need_the_grouped_layout(self):
+        self.write_file("with-veins.csv.off", WITH_VEINS_CSV_OFF)
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"store\.json: the unrolled layout has no place for the notes of the file: .*; drop the field notes to convert without it"):
+            self.convert(["with-veins.csv.off"], "store.json", layout="unrolled")
+        output_file, entries = self.convert(["with-veins.csv.off"], "store.json", layout="unrolled", drop=["notes"])
+        self.assertEqual((output_file.notes, formats.read_fingerprint_store(self.get_path("store.json"))), ([], entries))
+
+    def test_a_value_that_reads_back_as_another_value_stops_the_conversion(self):
+        # a YAML file can hold a date, and a mapping with a number as its key: a JSON file cannot
+        self.write_file("store.yaml", MULTIHOP_D2D_YAML.replace("  fingerprints:", "  since: 2026-12-10\n  fingerprints:"))
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"store\.json: a JSON file cannot hold the since of 4 entries \(simulations/lte/d2d_multihop -f omnetpp\.ini -c MultihopD2D -r 0 1\.5s tplx, .*: "
+                                                                   r"Object of type date is not JSON serializable; drop the field since to convert without it"):
+            self.convert(["store.yaml"], "store.json")
+        self.write_file("store.yaml", MULTIHOP_D2D_YAML.replace("  fingerprints:", "  limits: {1: 2s}\n  fingerprints:"))
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"store\.json: a JSON file of the grouped layout would not hold the limits of 4 entries .*: they read back with other values; drop the field limits to convert without it"):
+            self.convert(["store.yaml"], "store.json")
+        self.assertFalse(os.path.exists(self.get_path("store.json")))
+        _, entries = self.convert(["store.yaml"], "store.json", drop=["limits"])
+        self.assertEqual(formats.read_fingerprint_store(self.get_path("store.json")), entries)
+
+    def test_the_command(self):
+        main = importlib.import_module("opp_repl.main")
+        self.write_file("simulations.csv", SIMU5G_SIMULATIONS_CSV_SLICE)
+        def run(*args):
+            stdout = io.StringIO()
+            with unittest.mock.patch.object(sys, "argv", ["opp_convert_fingerprint_store", *args]), unittest.mock.patch.object(main, "initialize_logging"), \
+                 unittest.mock.patch.object(sys, "stdout", stdout):
+                main.convert_fingerprint_store_main()
+            return stdout.getvalue()
+        self.assertEqual(run(self.get_path("simulations.csv"), "-o", self.get_path("store.yaml")),
+                         f"Wrote {self.get_path('store.yaml')}: 40 entries, 10 records, YAML, grouped layout\n")
+        self.assertEqual(run(self.get_path("store.yaml"), "-o", self.get_path("store.json"), "--layout", "unrolled"),
+                         f"Wrote {self.get_path('store.json')}: 40 entries, JSON, unrolled layout\n")
+        with self.assertLogs("opp_repl.main", level="ERROR") as logs, self.assertRaises(SystemExit) as exit:
+            run(self.get_path("store.json"), "-o", self.get_path("store.csv"), "--drop", "itervars")
+        self.assertEqual((exit.exception.code, logs.output), (1, ["ERROR:opp_repl.main:itervars cannot be dropped: every entry has it"]))
+
 if __name__ == "__main__":
     unittest.main()

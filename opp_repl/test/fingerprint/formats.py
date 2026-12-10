@@ -26,8 +26,13 @@ import shlex
 __sphinx_mock__ = True # ignore this module in documentation
 
 class FingerprintStoreError(Exception):
-    """A fingerprint store file that cannot be read, or entries that a file cannot hold."""
-    pass
+    """
+    A fingerprint store file that cannot be read, or entries that a file cannot hold. For the latter, ``fields``
+    names the fields that the file cannot hold, so that a converter can tell which fields to drop.
+    """
+    def __init__(self, message, fields=None):
+        super().__init__(message)
+        self.fields = list(fields or [])
 
 # the fields of an entry, in the order of the unrolled layout (INET's store.json, INET plan D2)
 ENTRY_FIELDS = ["working_directory", "ini_file", "config", "run_number", "sim_time_limit", "test_result", "ingredients", "fingerprint", "timestamp", "itervars"]
@@ -552,7 +557,7 @@ def _check_csv_entries(store_file, entries):
                 messages.append(f"the {field} of {len(problem_entries)} entries ({described}): {problem}")
             else:
                 messages.append(f"the {field} of the file: {problem}")
-        raise FingerprintStoreError(f"{store_file.path}: the CSV file cannot hold " + "; ".join(messages))
+        raise FingerprintStoreError(f"{store_file.path}: the CSV file cannot hold " + "; ".join(messages), fields=[field for field, _ in problems])
 
 def _format_csv(store_file, entries):
     _check_csv_entries(store_file, entries)
@@ -673,7 +678,7 @@ def format_fingerprint_store(store_file, entries):
         return _format_csv(store_file, entries)
     if store_file.layout == "unrolled":
         if store_file.notes or store_file.trailing_notes:
-            raise FingerprintStoreError(f"{store_file.path}: the unrolled layout has no place for the notes of the file: {(store_file.notes + store_file.trailing_notes)[0]!r}")
+            raise FingerprintStoreError(f"{store_file.path}: the unrolled layout has no place for the notes of the file: {(store_file.notes + store_file.trailing_notes)[0]!r}", fields=["notes"])
         data = _get_unrolled_items(entries)
     else:
         data = {"format": STORE_FORMAT, "version": STORE_FORMAT_VERSION}
@@ -698,3 +703,135 @@ def write_fingerprint_store_file(store_file, entries):
     text = format_fingerprint_store(store_file, entries)
     with open(store_file.path, "w", encoding="utf-8") as file:
         file.write(text)
+
+def read_fingerprint_store(path, syntax=None, get_ini_sim_time_limit=None):
+    """
+    Returns the entries of a fingerprint store file of any syntax and layout, or of a CSV file of a former runner, as
+    a list of dicts with the fields of the unrolled layout (INET's ``store.json``): one entry for each run, limit and
+    ingredients. The syntax comes from the extension of the path, where a name such as ``with-veins.csv.off`` is a CSV
+    file, unless *syntax* is given. It is meant for scripts that read a store, which then work with every layout.
+    """
+    return read_fingerprint_store_file(path, syntax=syntax or get_store_file_syntax(path, explicit=True), get_ini_sim_time_limit=get_ini_sim_time_limit)[1]
+
+def _describe_entries(entries):
+    return ", ".join(get_entry_description(entry) for entry in entries[:3]) + (f" and {len(entries) - 3} more" if len(entries) > 3 else "")
+
+def _get_drop_hint(fields):
+    # the notes of the file and its trailing notes are dropped with the notes of the entries
+    droppable = [field for field in dict.fromkeys("notes" if field == "trailing_notes" else field for field in fields) if field not in REQUIRED_FIELDS]
+    return f"; drop the field{'s' if len(droppable) > 1 else ''} {' and '.join(droppable)} to convert without {'it' if len(droppable) == 1 else 'them'}" if droppable else ""
+
+def _get_comparable_fields(entry):
+    # an empty list field is the same as an absent one
+    return {field: value for field, value in entry.items() if not (field in LIST_FIELDS and value == [])}
+
+def _check_round_trip(store_file, entries, text):
+    """
+    Raises a :py:class:`FingerprintStoreError` that names the entries and the fields if the text of a store file
+    reads back as other entries: the check that no writer loses information, for example a value of an unknown field
+    that a JSON file cannot hold.
+    """
+    try:
+        read_file, read_entries = parse_fingerprint_store(text, store_file.path, syntax=store_file.syntax)
+    except FingerprintStoreError as e:
+        raise FingerprintStoreError(f"{store_file.path}: the converted file cannot be read back: {e}") from e
+    if store_file.sorted:
+        entries = sorted(entries, key=get_sort_key_function(store_file.layout))
+    if len(read_entries) != len(entries):
+        raise FingerprintStoreError(f"{store_file.path}: the converted file reads back as {len(read_entries)} entries instead of {len(entries)}")
+    differences = dict() # field -> entries
+    for entry, read_entry in zip(entries, read_entries):
+        fields, read_fields = _get_comparable_fields(entry), _get_comparable_fields(read_entry)
+        for field in dict.fromkeys(list(fields) + list(read_fields)):
+            if field not in fields or field not in read_fields or not _is_identical(fields[field], read_fields[field]):
+                differences.setdefault(field, []).append(entry)
+    for name in ["notes", "trailing_notes"]:
+        if getattr(read_file, name) != getattr(store_file, name):
+            differences.setdefault(name, [])
+    if differences:
+        messages = [f"the {field} of {len(field_entries)} entries ({_describe_entries(field_entries)})" if field_entries else f"the {field} of the file"
+                    for field, field_entries in differences.items()]
+        raise FingerprintStoreError(f"{store_file.path}: a {store_file.syntax.upper()} file of the {store_file.layout} layout would not hold " + "; ".join(messages) +
+                                    ": they read back with other values" + _get_drop_hint(differences), fields=list(differences))
+
+def convert_fingerprint_store(input_paths, output_path, layout=None, drop=[], merge=False, get_ini_sim_time_limit=None):
+    """
+    Converts fingerprint store files into a store file of another syntax or layout, and returns its
+    :py:class:`FingerprintStoreFile` and its entries. No information is lost: if the output cannot hold a field of an
+    entry, it raises a :py:class:`FingerprintStoreError` that names the entries and the fields, and writes nothing.
+    The output is read back and compared before it is written.
+
+    Parameters:
+        input_paths (string or list of strings): the input files, JSON, YAML or CSV; a name such as
+            ``with-veins.csv.off`` is a CSV file.
+
+        output_path (string): the output file; its extension gives its syntax.
+
+        layout (string): ``unrolled`` or ``grouped``; the default is the layout of the inputs. A CSV file is grouped.
+
+        drop (list of strings): the fields to leave out of the output, such as ``timestamp``; ``notes`` also leaves
+            out the notes of the files. A field that every entry has cannot be dropped.
+
+        merge (bool): several inputs go into one output only with *merge*: their entries follow each other, and two
+            entries with the same key stop the conversion.
+
+        get_ini_sim_time_limit (function): gives the limit of a CSV row without one, from
+            ``get_ini_sim_time_limit(working_directory, ini_file, config)``.
+    """
+    if isinstance(input_paths, str):
+        input_paths = [input_paths]
+    if not input_paths:
+        raise FingerprintStoreError("no input file to convert")
+    if len(input_paths) > 1 and not merge:
+        raise FingerprintStoreError(f"{len(input_paths)} input files go into one output file only when merged: {', '.join(input_paths)}")
+    required = [field for field in drop if field in REQUIRED_FIELDS]
+    if required:
+        raise FingerprintStoreError(f"{', '.join(required)} cannot be dropped: every entry has it")
+    syntax = get_store_file_syntax(output_path, explicit=True)
+    if syntax == "csv" and layout == "unrolled":
+        raise FingerprintStoreError(f"{output_path}: a CSV file has the grouped layout, one row for each run and limit")
+    input_files = []
+    entries = []
+    for input_path in input_paths:
+        input_file, input_entries = read_fingerprint_store_file(input_path, syntax=get_store_file_syntax(input_path, explicit=True), get_ini_sim_time_limit=get_ini_sim_time_limit)
+        input_files.append(input_file)
+        entries += input_entries
+    if merge:
+        check_store_entries(entries)
+    unknown = [field for field in drop if field not in ENTRY_FIELDS + LIST_FIELDS and not any(field in entry for entry in entries)]
+    if unknown:
+        raise FingerprintStoreError(f"no entry of {', '.join(input_paths)} has the field {', '.join(unknown)} to drop")
+    if layout is None:
+        layouts = list(dict.fromkeys(input_file.layout for input_file in input_files))
+        if syntax == "csv":
+            layout = "grouped"
+        elif len(layouts) == 1:
+            layout = layouts[0]
+        else:
+            raise FingerprintStoreError(f"the input files have different layouts, {' and '.join(layouts)}: give the layout of the output")
+    entries = [FingerprintStoreEntry({field: value for field, value in entry.items() if field not in drop}, entry.file, entry.location) for entry in entries]
+    notes = [] if "notes" in drop else [note for input_file in input_files for note in input_file.notes]
+    trailing_notes = [] if "notes" in drop else [note for input_file in input_files for note in input_file.trailing_notes]
+    # the output is in the sort order of its layout if every input was sorted, as INET's store, and keeps the order of
+    # the entries otherwise, as the rows of Simu5G's CSV files (decision D4)
+    output_file = FingerprintStoreFile(output_path, syntax=syntax, layout=layout, sorted=all(input_file.sorted for input_file in input_files),
+                                       notes=notes, trailing_notes=trailing_notes, timestamps=any("timestamp" in entry for entry in entries) if entries else None)
+    try:
+        text = format_fingerprint_store(output_file, entries)
+    except FingerprintStoreError as e:
+        raise FingerprintStoreError(str(e) + _get_drop_hint(e.fields), fields=e.fields) from e
+    except (TypeError, ValueError) as e:
+        # a YAML file can hold values that a JSON file cannot, such as a date
+        problems = dict()
+        for entry in entries:
+            for field, value in entry.items():
+                try:
+                    json.dumps(value)
+                except (TypeError, ValueError):
+                    problems.setdefault(field, []).append(entry)
+        messages = [f"the {field} of {len(field_entries)} entries ({_describe_entries(field_entries)})" for field, field_entries in problems.items()]
+        raise FingerprintStoreError(f"{output_path}: a JSON file cannot hold " + ("; ".join(messages) or "a value of the entries") + f": {e}" + _get_drop_hint(problems), fields=list(problems)) from e
+    _check_round_trip(output_file, entries, text)
+    with open(output_path, "w", encoding="utf-8") as file:
+        file.write(text)
+    return output_file, entries

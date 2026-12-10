@@ -100,6 +100,7 @@ by purpose:
 **Update test baselines:**
 
 - `opp_update_fingerprint_test_results` — update the fingerprint baseline
+- `opp_convert_fingerprint_store` — convert fingerprint store files between JSON, YAML and CSV, and between their layouts
 - `opp_update_speed_test_results` — update the speed test baseline
 - `opp_update_statistical_test_results` — update the statistical test baseline
 - `opp_update_chart_test_results` — update the chart test baseline images

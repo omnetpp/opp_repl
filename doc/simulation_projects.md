@@ -247,8 +247,8 @@ SimulationProject(
 
 Several test types use per-project stores for baselines:
 
-- **`fingerprint_store`** — path to the JSON file with expected
-  fingerprints (default: `"fingerprint.json"`).
+- **`fingerprint_store`** — path to the JSON or YAML file with expected
+  fingerprints, or a list of such paths (default: `"fingerprint.json"`).
 - **`speed_store`** — path to the JSON file with baseline speed
   measurements (default: `"speed.json"`).
 - **`statistics_folder`** — folder for baseline scalar results.

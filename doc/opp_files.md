@@ -96,7 +96,7 @@ Describes a simulation project (INET, Simu5G, OMNeT++ samples, etc.).
 | `used_projects` | `list[str]` | `[]` | Names of dependent simulation projects |
 | `media_folder` | `str` | `"."` | Directory for chart test baseline images (relative to root) |
 | `statistics_folder` | `str` | `"."` | Directory for statistical test baseline results (relative to root) |
-| `fingerprint_store` | `str` | `"fingerprint.json"` | Path to the JSON fingerprint store (relative to root) |
+| `fingerprint_store` | `str` or `list[str]` | `"fingerprint.json"` | Path to the fingerprint store file, JSON or YAML, or a list of such paths (relative to root); see [Fingerprint tests](fingerprint_tests.md#the-fingerprint-store) |
 | `speed_store` | `str` | `"speed.json"` | Path to the JSON speed measurement store (relative to root) |
 | `external_bin_folders` | `list[str]` | `[]` | Absolute directories containing external binaries |
 | `external_library_folders` | `list[str]` | `[]` | Absolute directories containing external libraries |

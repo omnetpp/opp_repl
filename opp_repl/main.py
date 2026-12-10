@@ -383,6 +383,35 @@ def run_release_tests_main():
 def update_fingerprint_test_results_main():
     run_tasks_main(update_fingerprint_test_results, "update fingerprint test results", extra_args_fn=_fingerprint_extra_args)
 
+def convert_fingerprint_store_main():
+    parser = argparse.ArgumentParser(description="Converts fingerprint store files into a store file of another syntax (JSON, YAML or CSV) or layout (unrolled: one entry for each ingredient, as INET's store.json; grouped: one record for each run and limit). No information is lost: if the output cannot hold a field, the conversion stops with an error that names the entries and the fields, and writes nothing.")
+    parser.add_argument("inputs", nargs="+", metavar="INPUT", help="a store file: .json, .yaml, .yml or .csv; a CSV file of a former runner, such as Simu5G's tests/fingerprint/simulations.csv, also with a name such as with-veins.csv.off")
+    parser.add_argument("-o", "--output", required=True, metavar="OUTPUT", help="the output file; its extension gives its syntax: .json, .yaml, .yml or .csv")
+    parser.add_argument("--layout", choices=["grouped", "unrolled"], default=None, help="the layout of the output (default: the layout of the inputs; a CSV file is grouped)")
+    parser.add_argument("--drop", action="append", default=[], metavar="FIELD", help="leave this field out of the output, for example timestamp for a CSV file; notes also leaves out the notes of the files; can be specified multiple times")
+    parser.add_argument("--merge", action="store_true", help="convert several inputs into one output: their entries follow each other, and two entries with the same key stop the conversion")
+    parser.add_argument("--load", action="append", default=[], metavar="OPP_FILE", help="load one or more .opp configuration files or directories; only needed for a CSV row without a sim-time limit, whose limit comes from the ini file of the project")
+    parser.add_argument("-p", "--simulation-project", default=None, help="name of the simulation project of a CSV row without a sim-time limit (auto-detected from the working directory if not specified)")
+    args = parser.parse_args(sys.argv[1:])
+    initialize_logging("WARN", "WARN", None)
+    ini_sim_time_limits = None
+    def get_ini_sim_time_limit(working_directory, ini_file, config):
+        # the project is loaded only for a row without a limit: Simu5G's files have none
+        nonlocal ini_sim_time_limits
+        if ini_sim_time_limits is None:
+            for opp_file in args.load or find_opp_files():
+                load_opp_file(opp_file)
+            simulation_project = determine_default_simulation_project(name=args.simulation_project)
+            ini_sim_time_limits = {(c.working_directory, c.ini_file, c.config): c.sim_time_limit for c in simulation_project.get_simulation_configs(simulation_config_filter=lambda c: True)}
+        return ini_sim_time_limits.get((working_directory, ini_file, config))
+    try:
+        output_file, entries = convert_fingerprint_store(args.inputs, args.output, layout=args.layout, drop=args.drop, merge=args.merge, get_ini_sim_time_limit=get_ini_sim_time_limit)
+        records = f", {len(get_grouped_records(entries))} records" if output_file.layout == "grouped" else ""
+        print(f"Wrote {output_file.path}: {len(entries)} entries{records}, {output_file.syntax.upper()}, {output_file.layout} layout")
+    except Exception as e:
+        _logger.error(str(e))
+        sys.exit(1)
+
 def update_chart_test_results_main():
     run_tasks_main(update_chart_test_results, "update chart test results")
 
