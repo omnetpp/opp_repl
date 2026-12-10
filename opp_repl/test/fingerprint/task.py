@@ -6,6 +6,7 @@ filter criteria. Fingerprint tests check for regressions in the simulation execu
 """
 
 import hashlib
+import json
 import logging
 import re
 
@@ -96,7 +97,7 @@ class FingerprintTestTask(SimulationTestTask):
         from opp_repl.test.test_map.select import get_test_key
         return get_test_key("fingerprint", self)
 
-    def __init__(self, sim_time_limit=None, ingredients="tplx", fingerprint=None, test_result=None, name="fingerprint test", action="Checking fingerprint", task_result_class=FingerprintTestTaskResult, **kwargs):
+    def __init__(self, sim_time_limit=None, ingredients="tplx", fingerprint=None, test_result=None, run_append_args=[], tags=[], name="fingerprint test", action="Checking fingerprint", task_result_class=FingerprintTestTaskResult, **kwargs):
         super().__init__(name=name, action=action, task_result_class=task_result_class, **kwargs)
         self.locals = locals()
         self.locals.pop("self")
@@ -105,6 +106,9 @@ class FingerprintTestTask(SimulationTestTask):
         self.ingredients = ingredients
         self.fingerprint = fingerprint
         self.test_result = test_result
+        # the extra opp_run arguments of the run, and its tags, from its entry of the store
+        self.run_append_args = list(run_append_args)
+        self.tags = list(tags)
 
     def __repr__(self):
         return repr(self)
@@ -117,6 +121,9 @@ class FingerprintTestTask(SimulationTestTask):
         else:
             return None
         hasher.update(self.ingredients.encode("utf-8"))
+        if self.run_append_args:
+            # the arguments change the simulation; a run without them keeps its hash
+            hasher.update(json.dumps(self.run_append_args).encode("utf-8"))
         return hasher.digest()
 
     def run(self, test_result_filter=None, exclude_test_result_filter="SKIP", append_args=[], output_stream=sys.stdout, **kwargs):
@@ -128,7 +135,7 @@ class FingerprintTestTask(SimulationTestTask):
             return FingerprintTestTaskResult(task=self, result="ERROR", expected_result="PASS", reason="No sim-time-limit in the fingerprint store")
         elif self.fingerprint and matches_filter(self.test_result, test_result_filter, exclude_test_result_filter, True):
             simulation_project = self.simulation_task.simulation_config.simulation_project
-            return super().run(append_args=self.get_append_args(simulation_project, str(self.fingerprint)) + get_ingredients_append_args(self.ingredients) + append_args, output_stream=output_stream, **kwargs)
+            return super().run(append_args=self.get_append_args(simulation_project, str(self.fingerprint)) + get_ingredients_append_args(self.ingredients) + self.run_append_args + append_args, output_stream=output_stream, **kwargs)
         else:
             if matches_filter("SKIP", test_result_filter, exclude_test_result_filter, True):
                 print("Running " + self.simulation_task.get_parameters_string(**kwargs), end=" ", file=output_stream)
@@ -227,7 +234,9 @@ class FingerprintTestGroupTask(MultipleTestTasks):
                 ingredients_append_args = set()
                 for checked_fingerprint_test_task in checked_fingerprint_test_tasks:
                     ingredients_append_args = ingredients_append_args.union(get_ingredients_append_args(checked_fingerprint_test_task.ingredients))
-                simulation_result = simulation_task.run(print_end=" ", sim_time_limit=sim_time_limit or self.sim_time_limit, output_stream=output_stream, append_args=fingerprint_append_args + list(ingredients_append_args) + append_args, **kwargs)
+                # the ingredients of a run and limit have the same arguments in the store, which checks it
+                run_append_args = checked_fingerprint_test_tasks[0].run_append_args
+                simulation_result = simulation_task.run(print_end=" ", sim_time_limit=sim_time_limit or self.sim_time_limit, output_stream=output_stream, append_args=fingerprint_append_args + list(ingredients_append_args) + run_append_args + append_args, **kwargs)
                 fingerprint_test_group_results = check_fingerprint_test_group(simulation_result, self, **kwargs)
                 fingerprint_test_results += fingerprint_test_group_results.results
             return MultipleTestTaskResults(self, fingerprint_test_results)
@@ -343,7 +352,8 @@ def get_fingerprint_test_task(simulation_task, ingredients="tplx", sim_time_limi
         test_result = selected_fingerprint_entry["test_result"]
         if sim_time_limit is not None:
             simulation_task.sim_time_limit = sim_time_limit
-        return FingerprintTestTask(simulation_task=simulation_task, sim_time_limit=sim_time_limit, ingredients=ingredients, fingerprint=Fingerprint(fingerprint, ingredients), test_result=test_result)
+        return FingerprintTestTask(simulation_task=simulation_task, sim_time_limit=sim_time_limit, ingredients=ingredients, fingerprint=Fingerprint(fingerprint, ingredients), test_result=test_result,
+                                   run_append_args=selected_fingerprint_entry.get("append_args", []), tags=selected_fingerprint_entry.get("tags", []))
     else:
         if sim_time_limit is None:
             sim_time_limit = simulation_task.sim_time_limit
@@ -410,12 +420,30 @@ def get_stored_simulation_tasks(multiple_simulation_tasks, correct_fingerprint_s
             simulation_tasks.append(copy_simulation_task(template, run_number=run, sim_time_limit=None))
     return simulation_tasks
 
-def get_fingerprint_test_tasks(stored_only=False, **kwargs):
+def get_fingerprint_test_group_tags(fingerprint_test_group):
+    """Returns the tags of a group of fingerprint tests: the tags of the stored entries of its ingredients."""
+    return list(dict.fromkeys(tag for fingerprint_test_task in fingerprint_test_group.tasks for tag in fingerprint_test_task.tags))
+
+def matches_tag_filter(tags, tag_filter=None, exclude_tag_filter=None):
+    """
+    Returns True if the tags of a run match the tag filters: regular expressions that search the tags, separated by
+    spaces. A run without tags matches no tag filter.
+    """
+    return matches_filter(" ".join(tags), tag_filter, exclude_tag_filter, False)
+
+def get_fingerprint_test_tasks(stored_only=False, tag_filter=None, exclude_tag_filter=None, **kwargs):
     """
     Returns multiple fingerprint test tasks matching the provided filter criteria. The returned tasks can be run by
     calling the :py:meth:`run <opp_repl.common.task.MultipleTasks.run>` method.
 
     Parameters:
+        tag_filter (string or None):
+            Only the runs whose tags in the store match this regular expression, which searches the tags of a run
+            separated by spaces, for example ``nofading``. A run without stored fingerprints has no tags.
+
+        exclude_tag_filter (string or None):
+            Not the runs whose tags match this regular expression.
+
         stored_only (bool):
             When True, restrict discovery to the ``(working_directory, ini_file,
             config, run_number)`` pairs that actually have a stored fingerprint.
@@ -440,7 +468,8 @@ def get_fingerprint_test_tasks(stored_only=False, **kwargs):
             simulation_tasks = get_stored_simulation_tasks(multiple_simulation_tasks, get_correct_fingerprint_store(baseline_project))
         fingerprint_test_groups = []
         for simulation_task in simulation_tasks:
-            fingerprint_test_groups += collect_fingerprint_test_groups(simulation_task, stored_only=stored_only, **dict(kwargs, pass_keyboard_interrupt=True))
+            fingerprint_test_groups += [fingerprint_test_group for fingerprint_test_group in collect_fingerprint_test_groups(simulation_task, stored_only=stored_only, **dict(kwargs, pass_keyboard_interrupt=True))
+                                        if matches_tag_filter(get_fingerprint_test_group_tags(fingerprint_test_group), tag_filter, exclude_tag_filter)]
         return MultipleFingerprintTestTasks(multiple_simulation_tasks=multiple_simulation_tasks, tasks=fingerprint_test_groups, **dict(kwargs, simulation_project=multiple_simulation_tasks.simulation_project))
     return get_tasks(**kwargs)
 get_fingerprint_test_tasks.__signature__ = combine_signatures(get_fingerprint_test_tasks, collect_fingerprint_test_groups, get_fingerprint_test_task, get_simulation_tasks)
@@ -538,13 +567,15 @@ class FingerprintUpdateTask(SimulationUpdateTask):
     Records the fingerprints of one run at one sim_time_limit with one simulation: the simulation_task carries the
     run and the limit, and ingredients_list names the ingredients to record.
     """
-    def __init__(self, ingredients_list=["tplx"], expected_error=False, action="Updating fingerprint", **kwargs):
+    def __init__(self, ingredients_list=["tplx"], expected_error=False, run_append_args=[], action="Updating fingerprint", **kwargs):
         super().__init__(action=action, **kwargs)
         self.locals = locals()
         self.locals.pop("self")
         self.kwargs = kwargs
         self.ingredients_list = ingredients_list
         self.expected_error = expected_error
+        # the extra opp_run arguments of the run, from the store
+        self.run_append_args = list(run_append_args)
 
     def get_stored_fingerprint_entry(self, ingredients):
         simulation_config = self.simulation_task.simulation_config
@@ -561,7 +592,7 @@ class FingerprintUpdateTask(SimulationUpdateTask):
         for ingredients in self.ingredients_list:
             ingredients_append_args = ingredients_append_args.union(get_ingredients_append_args(ingredients))
         fingerprint_append_args = ["--fingerprint", fingerprint_arg, *no_result_files_append_args, *no_statistics_append_args] + sorted(ingredients_append_args)
-        simulation_task_result = self.simulation_task.run_protected(output_stream=output_stream, append_args=fingerprint_append_args + append_args, **kwargs)
+        simulation_task_result = self.simulation_task.run_protected(output_stream=output_stream, append_args=fingerprint_append_args + self.run_append_args + append_args, **kwargs)
         if get_time_limit_error_reason(simulation_task_result):
             return FingerprintUpdateTaskResult(task=self, simulation_task_result=simulation_task_result, result="ERROR", expected_result=expected_result, reason=get_time_limit_error_reason(simulation_task_result),
                                                error_message="the run stopped before its sim-time-limit " + str(self.simulation_task.sim_time_limit))
@@ -713,7 +744,7 @@ class MultipleFingerprintUpdateTaskResults(MultipleUpdateTaskResults):
             texts.append(simulation_result.get_description(**kwargs))
         return "  " + separator.join(texts)
 
-def get_update_correct_fingerprint_tasks(ingredients_list=None, sim_time_limit=None, stored_only=False, **kwargs):
+def get_update_correct_fingerprint_tasks(ingredients_list=None, sim_time_limit=None, stored_only=False, tag_filter=None, exclude_tag_filter=None, **kwargs):
     """
     Returns multiple fingerprint update tasks matching the provided filter criteria. The returned tasks can be run by
     calling the :py:meth:`run <opp_repl.common.task.MultipleTasks.run>` method. Each task records the ingredients
@@ -732,6 +763,12 @@ def get_update_correct_fingerprint_tasks(ingredients_list=None, sim_time_limit=N
             each of its stored limits, for the ingredients that the store holds at that limit. When False, record
             every ingredient for every selected run, and insert the values that the store does not hold yet.
 
+        tag_filter (string or None):
+            Only the runs whose tags in the store match this regular expression (see :py:func:`get_fingerprint_test_tasks`).
+
+        exclude_tag_filter (string or None):
+            Not the runs whose tags match this regular expression.
+
         kwargs (dict):
             The filter criteria parameters are inherited from the :py:meth:`get_simulation_tasks <opp_repl.simulation.task.get_simulation_tasks>` method.
 
@@ -748,9 +785,9 @@ def get_update_correct_fingerprint_tasks(ingredients_list=None, sim_time_limit=N
     fingerprint_update_tasks = []
     for simulation_task in simulation_tasks:
         simulation_config = simulation_task.simulation_config
-        entries = [entry for entry in correct_fingerprint_store.filter_entries(ingredients=None, working_directory=simulation_config.working_directory, ini_file=simulation_config.ini_file,
-                                                                               config=simulation_config.config, run_number=simulation_task.run_number)
-                   if entry["ingredients"] in ingredients_list]
+        run_entries = correct_fingerprint_store.filter_entries(ingredients=None, working_directory=simulation_config.working_directory, ini_file=simulation_config.ini_file,
+                                                               config=simulation_config.config, run_number=simulation_task.run_number)
+        entries = [entry for entry in run_entries if entry["ingredients"] in ingredients_list]
         if sim_time_limit is not None:
             sim_time_limits = [sim_time_limit]
         elif entries:
@@ -760,10 +797,15 @@ def get_update_correct_fingerprint_tasks(ingredients_list=None, sim_time_limit=N
         for task_sim_time_limit in sim_time_limits:
             limit_entries = [entry for entry in entries if entry["sim_time_limit"] == task_sim_time_limit]
             task_ingredients_list = [ingredients for ingredients in ingredients_list if not stored_only or any(entry["ingredients"] == ingredients for entry in limit_entries)]
-            if task_ingredients_list:
+            # the arguments and the tags of the run at this limit, else of the run at another limit, as a new entry gets them
+            limit_run_entries = [entry for entry in run_entries if entry["sim_time_limit"] == task_sim_time_limit]
+            run_entry = limit_run_entries[0] if limit_run_entries else run_entries[-1] if run_entries else {}
+            tags = list(dict.fromkeys(tag for entry in limit_run_entries or run_entries[-1:] for tag in entry.get("tags", [])))
+            if task_ingredients_list and matches_tag_filter(tags, tag_filter, exclude_tag_filter):
                 expected_error = bool(limit_entries) and all(entry["test_result"] == "ERROR" for entry in limit_entries)
                 fingerprint_update_tasks.append(FingerprintUpdateTask(simulation_task=copy_simulation_task(simulation_task, sim_time_limit=task_sim_time_limit),
-                                                                      ingredients_list=task_ingredients_list, expected_error=expected_error))
+                                                                      ingredients_list=task_ingredients_list, expected_error=expected_error,
+                                                                      run_append_args=run_entry.get("append_args", [])))
     return MultipleFingerprintUpdateTasks(multiple_simulation_tasks, tasks=fingerprint_update_tasks, **kwargs)
 get_update_correct_fingerprint_tasks.__signature__ = combine_signatures(get_update_correct_fingerprint_tasks, get_simulation_tasks)
 

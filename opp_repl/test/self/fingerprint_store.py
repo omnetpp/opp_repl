@@ -6,18 +6,26 @@ The tests build and run no simulation. They write store files into a temporary f
 """
 
 import importlib
+import io
 import json
 import os
 import re
 import sys
 import tempfile
+import types
 import unittest
+import unittest.mock
+
+from opp_repl.simulation.config import SimulationConfig
+from opp_repl.simulation.project import SimulationProject
+from opp_repl.simulation.task import SimulationTaskResult
 
 from opp_repl.test.self.fingerprint_store_fixtures import *
 
 # the package attribute opp_repl.test.fingerprint is not this package after the star imports
 store_module = importlib.import_module("opp_repl.test.fingerprint.store")
 formats = importlib.import_module("opp_repl.test.fingerprint.formats")
+fingerprint_task = importlib.import_module("opp_repl.test.fingerprint.task")
 
 def make_entry(ingredients="tplx", fingerprint="1111-1111", **fields):
     return {"working_directory": "examples/x", "ini_file": "omnetpp.ini", "config": "General", "run_number": 0, "sim_time_limit": "10s",
@@ -637,6 +645,85 @@ class AppendArgsCheckTestCase(StoreFileTestCase):
         # another limit is another simulation
         self.write_file("store.json", json.dumps([make_entry(append_args=["--warmup-period=0s"]), make_entry("~tNl", sim_time_limit="20s")]))
         self.assertEqual(len(self.make_store("store.json").get_entries()), 2)
+
+class RunnerTestCase(StoreFileTestCase):
+    """The fingerprint tests and updates use the arguments and the tags of the store (section 4.10 of the plan)."""
+    def setUp(self):
+        super().setUp()
+        store_file, entries = parse_csv(SIMU5G_SIMULATIONS_D2D_CSV_SLICE)
+        self.write_file("simulations_d2d.yaml", convert(store_file, entries, "simulations_d2d.yaml"))
+        self.project = SimulationProject(name="fingerprint_store_test", root_folder=self.folder.name, test_parameters={"fingerprint": {"store": ["simulations_d2d.yaml"]}})
+        # the configs are set here, thus the tests need no simulation project on the disk
+        self.project.simulation_configs = [SimulationConfig(self.project, working_directory, "omnetpp.ini", config, num_runs=2)
+                                           for working_directory, config in [("simulations/lte/d2d_multihop", "MultihopD2D"), ("simulations/lte/d2d_multicast", "D2DMulticast-1to2"),
+                                                                             ("simulations/nr/test_numerology", "MultiCell-CBR-DL")]]
+        self.project._simulation_configs_freshness_key = self.project._compute_simulation_configs_freshness_key()
+
+    def get_test_groups(self, **kwargs):
+        return fingerprint_task.get_fingerprint_test_tasks(simulation_project=self.project, stored_only=True, ingredients_list=["tplx", "tilx", "~tNl", "sz"], build=False, **kwargs).tasks
+
+    def get_configs(self, tasks):
+        # a test group runs the simulation of its tests, an update task its own
+        return [(task.tasks[0] if hasattr(task, "tasks") else task).simulation_task.simulation_config.config for task in tasks]
+
+    def test_a_test_has_the_arguments_and_the_tags_of_its_run(self):
+        groups = self.get_test_groups()
+        self.assertEqual(self.get_configs(groups), ["MultihopD2D", "D2DMulticast-1to2", "MultiCell-CBR-DL"])
+        multihop_group, multicast_group, numerology_group = groups
+        self.assertEqual([(task.ingredients, task.run_append_args, task.tags) for task in multihop_group.tasks],
+                         [(ingredients, ["--warmup-period=0s"], ["radio"]) for ingredients in ["tplx", "tilx", "~tNl", "sz"]])
+        self.assertEqual((multicast_group.tasks[0].run_append_args, numerology_group.tasks[0].simulation_task.run_number), ([], 1))
+        # the arguments change the hash of a test, and a test without them keeps its hash
+        task = multihop_group.tasks[0]
+        with unittest.mock.patch.object(fingerprint_task.SimulationTestTask, "get_hash", lambda self, **kwargs: b"hash"):
+            hash_with_arguments = task.get_hash()
+            task.run_append_args = []
+            self.assertNotEqual(hash_with_arguments, task.get_hash())
+            self.assertEqual(task.get_hash(), fingerprint_task.FingerprintTestTask(simulation_task=task.simulation_task, ingredients="tplx").get_hash())
+
+    def test_the_tag_filters(self):
+        self.assertEqual(self.get_configs(self.get_test_groups(tag_filter="interference")), ["MultiCell-CBR-DL"])
+        self.assertEqual(self.get_configs(self.get_test_groups(tag_filter="^radio$")), ["MultihopD2D", "D2DMulticast-1to2"])
+        self.assertEqual(self.get_configs(self.get_test_groups(exclude_tag_filter="multicarrier")), ["MultihopD2D", "D2DMulticast-1to2"])
+        self.assertEqual(fingerprint_task.matches_tag_filter([], "radio"), False)
+        self.assertEqual(fingerprint_task.matches_tag_filter([], None, "radio"), True)
+
+    def test_the_simulation_of_a_test_gets_the_arguments_of_its_run(self):
+        multihop_group = self.get_test_groups()[0]
+        calls = []
+        def run(**kwargs):
+            calls.append(kwargs)
+            return SimulationTaskResult(subprocess_result=types.SimpleNamespace(returncode=0, stderr="",
+                                        stdout="Fingerprint successfully verified: 9f17-605d/tplx, 38a7-1d23/tilx, 79d7-72ec/~tNl, b0ab-80ed/sz\n"))
+        multihop_group.tasks[0].simulation_task.run = run
+        results = multihop_group.run(output_stream=io.StringIO(), append_args=["--from-the-command-line"])
+        self.assertEqual([result.result for result in results.results], ["PASS"] * 4)
+        append_args = calls[0]["append_args"]
+        self.assertEqual(append_args[-2:], ["--warmup-period=0s", "--from-the-command-line"])
+        self.assertIn("--fingerprint", append_args)
+        # a test that runs by itself
+        task = multihop_group.tasks[1]
+        with unittest.mock.patch.object(fingerprint_task.SimulationTestTask, "run", lambda self, **kwargs: kwargs):
+            self.assertEqual(task.run(output_stream=io.StringIO())["append_args"][-1], "--warmup-period=0s")
+
+    def test_an_update_runs_with_the_arguments_of_its_run(self):
+        update_tasks = fingerprint_task.get_update_correct_fingerprint_tasks(simulation_project=self.project, stored_only=True, ingredients_list=["tplx", "tilx", "~tNl", "sz"],
+                                                                             build=False, tag_filter="radio", exclude_tag_filter="interference").tasks
+        self.assertEqual([(self.get_configs([task]), task.ingredients_list, task.run_append_args) for task in update_tasks],
+                         [(["MultihopD2D"], ["tplx", "tilx", "~tNl", "sz"], ["--warmup-period=0s"]), (["D2DMulticast-1to2"], ["tplx", "tilx", "~tNl", "sz"], [])])
+        calls = []
+        def run_protected(**kwargs):
+            calls.append(kwargs)
+            return SimulationTaskResult(subprocess_result=types.SimpleNamespace(returncode=0, stderr="",
+                                        stdout="Fingerprint mismatch! calculated: 9f17-605d/tplx, 38a7-1d23/tilx, 79d7-72ec/~tNl, b0ab-80ed/sz expected\n"))
+        update_tasks[0].simulation_task.run_protected = run_protected
+        result = update_tasks[0].run_protected(output_stream=io.StringIO(), append_args=["--from-the-command-line"])
+        self.assertEqual(calls[0]["append_args"][-2:], ["--warmup-period=0s", "--from-the-command-line"])
+        self.assertEqual(result.result, "KEEP")
+        # a run that the store does not hold has no arguments, and no tags for a tag filter
+        update_tasks = fingerprint_task.get_update_correct_fingerprint_tasks(simulation_project=self.project, ingredients_list=["tplx"], build=False, run_number=1).tasks
+        self.assertEqual([(self.get_configs([task]), task.run_append_args) for task in update_tasks],
+                         [(["MultihopD2D"], []), (["D2DMulticast-1to2"], []), (["MultiCell-CBR-DL"], [])])
 
 if __name__ == "__main__":
     unittest.main()
