@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import shlex
 import subprocess
 import time
 
@@ -24,6 +25,23 @@ def _get_entry_sort_key(entry):
             (0, run_number, "") if isinstance(run_number, int) else (1, 0, str(run_number)),
             entry["ingredients"], (sim_time_limit is not None, sim_time_limit or ""))
 
+def get_entry_key(entry):
+    """Returns the key of a store entry: the entries of a store are unique by it."""
+    return (entry["working_directory"], entry["ini_file"], entry["config"], entry["run_number"], entry["sim_time_limit"], entry["ingredients"])
+
+def get_entry_description(entry):
+    """Returns the key of a store entry as text, for example ``examples/x -f omnetpp.ini -c General -r 0 10s tplx``."""
+    return f"{entry['working_directory']} -f {entry['ini_file']} -c {entry['config']} -r {shlex.quote(str(entry['run_number']))} {entry['sim_time_limit']} {entry['ingredients']}"
+
+def check_unique_entries(entries, file_name):
+    """Raises an exception if two entries have the same key: the store could then update neither of them."""
+    indices = dict()
+    for index, entry in enumerate(entries):
+        key = get_entry_key(entry)
+        if key in indices:
+            raise Exception(f"{file_name}: entries {indices[key] + 1} and {index + 1} are both the entry of {get_entry_description(entry)}: remove one of them")
+        indices[key] = index
+
 class FingerprintStore:
     def __init__(self, simulation_project, file_name):
         self.simulation_project = simulation_project
@@ -33,8 +51,11 @@ class FingerprintStore:
     def read(self):
         _logger.info(f"Reading fingerprints from {self.file_name}")
         file = open(self.file_name, "r")
-        self.entries = json.load(file)
+        entries = json.load(file)
         file.close()
+        # find_entry() finds no entry of a key that two entries have, so an update would insert a third one
+        check_unique_entries(entries, self.file_name)
+        self.entries = entries
 
     def write(self):
         # a total sort order and a fixed key order: the same entries always give the same file
