@@ -67,7 +67,8 @@ class FingerprintStoreFile:
         layout (string): ``unrolled`` or ``grouped``; the default of a new file is ``unrolled`` in JSON, as INET's
             store, and ``grouped`` in YAML.
 
-        sorted (bool): True if the file was in the sort order of its layout, as the writer writes it.
+        sorted (bool): True if the file was in the sort order of its layout: the writer sorts the entries of such a
+            file, and keeps the order of the entries of another file.
 
         notes (list of strings): the comments of the file, before its first record.
 
@@ -132,6 +133,12 @@ def get_grouped_sort_key(entry):
 
 def get_sort_key_function(layout):
     return get_unrolled_sort_key if layout == "unrolled" else get_grouped_sort_key
+
+def is_sorted(entries, layout):
+    """Returns True if the entries are in the sort order of the layout."""
+    sort_key = get_sort_key_function(layout)
+    keys = [sort_key(entry) for entry in entries]
+    return all(key <= next_key for key, next_key in zip(keys, keys[1:]))
 
 def _describe_value(value, syntax):
     text = repr(value)
@@ -382,6 +389,9 @@ def parse_fingerprint_store(text, path, syntax=None):
         data = _load_yaml(text, path)
     entries = _read_store_data(data, store_file)
     check_store_entries(entries)
+    # a file in the sort order of its layout is written sorted, as INET's store (INET plan D2); another file keeps
+    # its order, for example the rows of Simu5G's CSV files, which are grouped by area (decision D4)
+    store_file.sorted = is_sorted(entries, store_file.layout)
     return store_file, entries
 
 def _get_list_field_value(field, value):

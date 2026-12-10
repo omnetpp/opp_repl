@@ -64,9 +64,9 @@ class UnrolledJsonTestCase(StoreFileTestCase):
         store.write()
         self.assertEqual(self.read_file("store.json"), INET_STORE_SLICE)
 
-    def test_the_writer_sorts_the_entries_and_orders_the_fields(self):
+    def test_the_writer_orders_the_fields(self):
         entries = json.loads(INET_STORE_SLICE)
-        shuffled = [{field: entry[field] for field in reversed(list(entry))} for entry in reversed(entries)]
+        shuffled = [{field: entry[field] for field in reversed(list(entry))} for entry in entries]
         self.write_file("store.json", json.dumps(shuffled))
         store = self.make_store("store.json")
         store.write()
@@ -336,6 +336,40 @@ class YamlCheckTestCase(StoreFileTestCase):
         sys.modules["yaml"] = None
         self.assertEqual(len(parse(INET_STORE_SLICE, "store.json")), 23)
         self.check_error(MULTIHOP_D2D_YAML, r"reading or writing a YAML fingerprint store needs the PyYAML package \(pip install pyyaml\)")
+
+class OrderTestCase(StoreFileTestCase):
+    """A file that is sorted is written sorted, and another file keeps its order (decision D4)."""
+    def test_a_file_in_another_order_keeps_it(self):
+        entries = list(reversed(json.loads(INET_STORE_SLICE)))
+        text = json.dumps(entries, indent=True)
+        self.write_file("store.json", text)
+        store = self.make_store("store.json")
+        self.assertFalse(store.get_entries() and store.store_file.sorted)
+        store.write()
+        self.assertEqual(self.read_file("store.json"), text)
+        self.write_file("store.yaml", MULTIHOP_D2D_YAML)
+        store = self.make_store("store.yaml")
+        store.write()
+        self.assertEqual(self.read_file("store.yaml"), MULTIHOP_D2D_YAML)
+
+    def test_a_sorted_file_stays_sorted(self):
+        self.write_file("store.json", INET_STORE_SLICE)
+        store = self.make_store("store.json")
+        self.assertTrue(store.get_entries() and store.store_file.sorted)
+        store.insert_fingerprint("0000-0000", ingredients="tplx", test_result="PASS", working_directory="examples/a", ini_file="omnetpp.ini", config="General", run_number=0, sim_time_limit="1s")
+        store.write()
+        entries = json.loads(self.read_file("store.json"))
+        self.assertEqual(entries[0]["working_directory"], "examples/a")
+        self.assertEqual(entries, sorted(entries, key=formats.get_unrolled_sort_key))
+
+    def test_each_layout_has_its_sort_order(self):
+        # the unrolled order puts the ingredients before the limit, the grouped order the limit before the ingredients
+        entries = [make_entry("tplx", sim_time_limit="10s"), make_entry("tplx", sim_time_limit="20s"), make_entry("~tNl", sim_time_limit="10s")]
+        self.assertTrue(formats.is_sorted(entries, "unrolled"))
+        self.assertFalse(formats.is_sorted(entries, "grouped"))
+        store_file, read_entries = formats.parse_fingerprint_store(format_entries(entries, "store.yaml", layout="grouped"), "store.yaml")
+        self.assertTrue(store_file.sorted)
+        self.assertEqual(format_entries(read_entries, "store.json"), format_entries(entries, "store.json"))
 
 if __name__ == "__main__":
     unittest.main()
