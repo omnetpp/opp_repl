@@ -8,6 +8,7 @@ The tests build and run no simulation. They write store files into a temporary f
 import importlib
 import json
 import os
+import sys
 import tempfile
 import unittest
 
@@ -154,8 +155,187 @@ class FieldCheckTestCase(StoreFileTestCase):
         with self.assertRaisesRegex(formats.FingerprintStoreError, r"store\.json: not a fingerprint store"):
             self.make_store("store.json").get_entries()
         self.write_file("other.json", '[{"x": 1}]')
-        with self.assertRaisesRegex(formats.FingerprintStoreError, r"other\.json: entry 1 is not an entry of a fingerprint store"):
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"other\.json: item 1 is not an entry of a fingerprint store: it has no fingerprints, and no ingredients and fingerprint"):
             self.make_store("other.json").get_entries()
+
+# the record of Simu5G's MultihopD2D row in the grouped YAML layout, as the plan of the change shows it
+MULTIHOP_D2D_YAML = """\
+format: opp-fingerprint-store
+version: 1
+records:
+- working_directory: simulations/lte/d2d_multihop
+  config: MultihopD2D
+  sim_time_limit: 1.5s
+  append_args: [--warmup-period=0s]
+  tags: [radio]
+  fingerprints:
+    tplx: 9f17-605d
+    tilx: 38a7-1d23
+    ~tNl: 79d7-72ec
+    sz: b0ab-80ed
+"""
+
+def parse(text, name):
+    return formats.parse_fingerprint_store(text, name)[1]
+
+def format_entries(entries, name, **kwargs):
+    return formats.format_fingerprint_store(formats.FingerprintStoreFile(name, **kwargs), entries)
+
+def make_labeled_entries():
+    """Entries with all the fields that Simu5G's CSV files give, and without timestamps."""
+    entries = []
+    for ingredients, fingerprint in [("tplx", "9f17-605d"), ("tilx", "38a7-1d23"), ("~tNl", "79d7-72ec"), ("sz", "b0ab-80ed")]:
+        entry = make_entry(ingredients, fingerprint, working_directory="simulations/lte/d2d_multihop", config="MultihopD2D", sim_time_limit="1.5s",
+                           append_args=["--warmup-period=0s"], tags=["radio", "nofading"], notes=["a comment of the row"])
+        del entry["timestamp"]
+        entries.append(entry)
+    entry = make_entry("tplx", "aaaa-0005", run_number=5, tags=["radio"])
+    del entry["timestamp"]
+    entries.append(entry)
+    return entries
+
+class GroupedLayoutTestCase(StoreFileTestCase):
+    """The grouped layout: one record for each run and limit."""
+    def test_a_record_holds_the_fingerprints_of_its_run(self):
+        entries = parse(MULTIHOP_D2D_YAML, "store.yaml")
+        self.assertEqual([(entry["ingredients"], entry["fingerprint"]) for entry in entries], [("tplx", "9f17-605d"), ("tilx", "38a7-1d23"), ("~tNl", "79d7-72ec"), ("sz", "b0ab-80ed")])
+        self.assertEqual(dict(entries[0]), {"working_directory": "simulations/lte/d2d_multihop", "ini_file": "omnetpp.ini", "config": "MultihopD2D", "run_number": 0, "sim_time_limit": "1.5s",
+                                            "test_result": "PASS", "ingredients": "tplx", "fingerprint": "9f17-605d", "itervars": "$repetition==0",
+                                            "append_args": ["--warmup-period=0s"], "tags": ["radio"]})
+        # the record keeps the order of its ingredients
+        self.assertEqual(format_entries(entries, "store.yaml", sorted=False), MULTIHOP_D2D_YAML)
+
+    def test_inet_s_store_through_the_grouped_layout_gives_the_same_bytes(self):
+        entries = parse(INET_STORE_SLICE, "store.json")
+        for name in ["store.yaml", "store.json"]:
+            with self.subTest(name=name):
+                text = format_entries(entries, name, layout="grouped")
+                self.assertEqual(format_entries(parse(text, name), "store.json"), INET_STORE_SLICE)
+
+    def test_the_timestamps_of_a_record(self):
+        text = format_entries(parse(INET_STORE_SLICE, "store.json"), "store.yaml")
+        # the ingredients of examples/adhoc/hostautoconf have different timestamps, and those of the ERROR run share one
+        self.assertIn("  timestamps: {tplx: 1795460115.3316286, tyf: 1792589940.0, ~tND: 1792589940.0, ~tNl: 1792589940.0}\n", text)
+        self.assertIn("  test_result: ERROR\n  fingerprints:\n    tplx: 440f-48d2\n    tyf: 35a9-4790\n    ~tND: 20ab-844f\n    ~tNl: 968b-aa6f\n  timestamp: 1792589940.0\n", text)
+        self.assertIn("  run_number: $distance=100  && $bitrate=54 && $repetition=0\n", text)
+
+    def test_the_defaults_are_left_out_and_restored(self):
+        text = "- {working_directory: x, config: General, ini_file: omnetpp.ini, run_number: 0, test_result: PASS, itervars: $repetition==0, sim_time_limit: 1s, fingerprints: {tplx: 1111-1111}}\n"
+        entries = parse(text, "store.yaml")
+        self.assertEqual(entries, parse("- {working_directory: x, config: General, sim_time_limit: 1s, fingerprints: {tplx: 1111-1111}}\n", "store.yaml"))
+        self.assertEqual(format_entries(entries, "store.yaml"),
+                         "format: opp-fingerprint-store\nversion: 1\nrecords:\n- working_directory: x\n  config: General\n  sim_time_limit: 1s\n  fingerprints:\n    tplx: 1111-1111\n")
+        # a value of another type than the default is not the default
+        entries = parse("- {working_directory: x, config: General, run_number: '0', sim_time_limit: 1s, fingerprints: {tplx: 1111-1111}}\n", "store.yaml")
+        self.assertEqual(entries[0]["run_number"], "0")
+        self.assertIn("  run_number: '0'\n", format_entries(entries, "store.yaml"))
+
+    def test_a_run_whose_ingredients_differ_in_a_field_gives_two_records(self):
+        entries = [make_entry("tplx"), make_entry("~tNl", test_result="ERROR")]
+        text = format_entries(entries, "store.yaml")
+        self.assertEqual(text.count("- working_directory"), 2)
+        self.assertEqual(parse(text, "store.yaml"), entries)
+
+    def test_two_records_of_one_run_may_hold_different_ingredients(self):
+        text = "- {working_directory: x, config: General, sim_time_limit: 1s, fingerprints: {tplx: 1111-1111}}\n" \
+               "- {working_directory: x, config: General, sim_time_limit: 1s, fingerprints: {~tNl: 2222-2222}}\n"
+        self.assertEqual(len(parse(text, "store.yaml")), 2)
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"store\.yaml: record 1 and record 2 are both the entry of x -f omnetpp\.ini -c General -r 0 1s tplx"):
+            parse(text.replace("~tNl", "tplx"), "store.yaml")
+
+    def test_the_header_is_optional(self):
+        text = "- {working_directory: x, config: General, sim_time_limit: 1s, fingerprints: {tplx: 1111-1111}}\n"
+        store_file, entries = formats.parse_fingerprint_store(text, "store.yaml")
+        self.assertEqual(store_file.layout, "grouped")
+        self.assertTrue(format_entries(entries, "store.yaml").startswith("format: opp-fingerprint-store\nversion: 1\nrecords:\n"))
+
+    def test_a_new_yaml_store_is_grouped_and_a_new_json_store_unrolled(self):
+        self.assertEqual(self.make_store("store.yaml").get_entries(), [])
+        self.assertEqual(self.read_file("store.yaml"), "format: opp-fingerprint-store\nversion: 1\nrecords: []\n")
+        self.assertEqual(formats.parse_fingerprint_store(self.read_file("store.yaml"), "store.yaml")[0].layout, "grouped")
+        self.assertEqual(formats.parse_fingerprint_store("[]\n", "store.yaml")[0].layout, "unrolled")
+
+    def test_the_notes_of_a_file_are_in_its_header(self):
+        store_file = formats.FingerprintStoreFile("store.yaml", notes=["first"], trailing_notes=["last"])
+        text = formats.format_fingerprint_store(store_file, make_labeled_entries())
+        self.assertTrue(text.startswith("format: opp-fingerprint-store\nversion: 1\nnotes:\n- first\nrecords:\n"))
+        self.assertTrue(text.endswith("trailing_notes:\n- last\n"))
+        read_file, entries = formats.parse_fingerprint_store(text, "store.yaml")
+        self.assertEqual((read_file.notes, read_file.trailing_notes), (["first"], ["last"]))
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"store\.json: the unrolled layout has no place for the notes of the file: 'first'"):
+            formats.format_fingerprint_store(formats.FingerprintStoreFile("store.json", notes=["first"]), entries)
+
+    def test_other_fields_stay(self):
+        entries = [make_entry(other=[], more={"a": 1})]
+        for name, layout in [("store.yaml", "grouped"), ("store.json", "grouped"), ("store.yaml", "unrolled")]:
+            with self.subTest(name=name, layout=layout):
+                self.assertEqual(parse(format_entries(entries, name, layout=layout), name), entries)
+
+    def test_all_four_formats_convert_into_each_other(self):
+        formats_ = [("store.json", "unrolled"), ("store.json", "grouped"), ("store.yaml", "unrolled"), ("store.yaml", "grouped")]
+        # the files of this test are sorted, and the two sort orders are the same if no run has two limits
+        for entries in [parse(INET_STORE_SLICE, "store.json"), sorted(make_labeled_entries(), key=formats.get_unrolled_sort_key)]:
+            for name, layout in formats_:
+                text = format_entries(entries, name, layout=layout)
+                for other_name, other_layout in formats_:
+                    with self.subTest(source=(name, layout), target=(other_name, other_layout)):
+                        other_text = format_entries(parse(text, name), other_name, layout=other_layout)
+                        self.assertEqual(parse(other_text, other_name), entries)
+                        self.assertEqual(format_entries(parse(other_text, other_name), name, layout=layout), text)
+
+class YamlCheckTestCase(StoreFileTestCase):
+    """The checks of a YAML file, whose values can have types that the store does not expect."""
+    def check_error(self, text, pattern):
+        with self.assertRaisesRegex(formats.FingerprintStoreError, pattern):
+            parse(text, "store.yaml")
+
+    def test_an_unquoted_config_named_no_is_not_a_string(self):
+        self.check_error("- {working_directory: x, config: No, sim_time_limit: 1s, fingerprints: {tplx: 1111-1111}}\n",
+                         r"store\.yaml: record 1 \(x -f omnetpp\.ini -c False -r 0 1s tplx\): config must be a string, not False \(quote it in a YAML file\)")
+        entries = [make_entry(config="No")]
+        text = format_entries(entries, "store.yaml")
+        self.assertIn("  config: 'No'\n", text)
+        self.assertEqual(parse(text, "store.yaml"), entries)
+
+    def test_a_fingerprint_that_looks_like_a_number(self):
+        self.check_error("- {working_directory: x, config: General, sim_time_limit: 1s, fingerprints: {tplx: 12345678}}\n",
+                         r"fingerprint must be a string, not 12345678 \(quote it in a YAML file\)")
+        entries = [make_entry(fingerprint="12345678", sim_time_limit="100")]
+        text = format_entries(entries, "store.yaml")
+        self.assertIn("tplx: '12345678'", text)
+        self.assertEqual(parse(text, "store.yaml"), entries)
+
+    def test_a_key_twice_in_a_mapping(self):
+        self.check_error("- {working_directory: x, config: General, sim_time_limit: 1s, fingerprints: {tplx: 1111-1111, tplx: 2222-2222}}\n",
+                         r"store\.yaml: line 1: the key 'tplx' is twice in one mapping")
+
+    def test_a_file_that_mixes_the_two_layouts(self):
+        text = format_entries([make_entry()], "store.yaml", layout="unrolled") + "- {working_directory: x, config: General, sim_time_limit: 1s, fingerprints: {tplx: 1111-1111}}\n"
+        self.check_error(text, r"store\.yaml: the file mixes the two layouts: item 1 is an entry with ingredients and fingerprint, item 2 is a record with fingerprints")
+        self.check_error("- {working_directory: x, config: General, sim_time_limit: 1s, ingredients: tplx, fingerprints: {tplx: 1111-1111}}\n",
+                         r"store\.yaml: record 1 mixes the two layouts")
+
+    def test_a_record_without_a_required_field(self):
+        self.check_error("- {working_directory: x, fingerprints: {tplx: 1111-1111}}\n", r"store\.yaml: record 1 has no config, sim_time_limit")
+
+    def test_an_unknown_version(self):
+        self.check_error("format: opp-fingerprint-store\nversion: 2\nrecords: []\n", r"version 2 of the opp-fingerprint-store format is unknown")
+        self.check_error("format: something-else\n", r"not a fingerprint store")
+        self.check_error("", r"not a fingerprint store: the file is empty")
+
+    def test_without_pyyaml_a_json_store_works_and_a_yaml_store_names_the_package(self):
+        saved_classes, saved_module = formats._yaml_classes, sys.modules.get("yaml")
+        def restore():
+            formats._yaml_classes = saved_classes
+            if saved_module is None:
+                sys.modules.pop("yaml", None)
+            else:
+                sys.modules["yaml"] = saved_module
+        self.addCleanup(restore)
+        formats._yaml_classes = None
+        sys.modules["yaml"] = None
+        self.assertEqual(len(parse(INET_STORE_SLICE, "store.json")), 23)
+        self.check_error(MULTIHOP_D2D_YAML, r"reading or writing a YAML fingerprint store needs the PyYAML package \(pip install pyyaml\)")
 
 if __name__ == "__main__":
     unittest.main()

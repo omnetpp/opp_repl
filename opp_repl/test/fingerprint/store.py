@@ -34,7 +34,7 @@ class FingerprintStore:
         # find_entry() finds no entry of a key that two entries have, so such a file would break the next update
         check_store_entries(entries)
         if self.store_file.sorted:
-            entries.sort(key=get_unrolled_sort_key)
+            entries.sort(key=get_sort_key_function(self.store_file.layout))
         _logger.info(f"Writing fingerprints to {self.file_name}")
         write_fingerprint_store_file(self.store_file, entries)
 
