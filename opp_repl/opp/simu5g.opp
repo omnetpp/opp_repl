@@ -21,13 +21,19 @@ SimulationProject(
     # macro (its makemake has no -P<SYM>_API flag), so `dll_symbol` is intentionally
     # left unset.
     #
-    # Both the fingerprint and statistical suites are pinned to run 0 only: Simu5G
-    # configs expand into many runs, and recording/comparing every one would be
-    # excessive. Statistical baselines live in the sibling `statistics` git repo
+    # The statistical suite is pinned to run 0 only: Simu5G configs expand into many
+    # runs, and recording/comparing every one would be excessive. Statistical
+    # baselines live in the sibling `statistics` git repo
     # (inet-framework/Simu5G-statistics), checked out into <simu5g_root>/statistics;
     # `folder` makes that the read/write location for the stored .sca files.
+    #
+    # The fingerprint tests check the four ingredients that every row of Simu5G's
+    # fingerprint CSV files has, and only the runs that the store holds, as Simu5G's
+    # own runner does: stored_only selects the runs, so a stored run other than 0
+    # (-r 5, -r 12, ...) runs too, and select_fingerprint runs each at its stored
+    # limit, which can differ from the limit of its ini file (lte/demo: 5s, not 20s).
     test_parameters={
-        "fingerprint": {"defaults": {"run_number": 0},
+        "fingerprint": {"defaults": {"ingredients_list": ["tplx", "tilx", "~tNl", "sz"], "stored_only": True, "select_fingerprint": "shortest"},
                         "store": "tests/fingerprint/store.json"},
         # exclude_working_directory_filter drops two groups of configs:
         #   cars          - require the Simu5G_Cars feature (Veins), off by default,
