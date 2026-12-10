@@ -80,17 +80,22 @@ class FingerprintStoreFile:
         notes (list of strings): the comments of the file, before its first record.
 
         trailing_notes (list of strings): the comments after the last record of the file.
+
+        timestamps (bool): True if the file keeps timestamps: an update sets the timestamp of an entry only in such a
+            file. A file that is read keeps them if any of its entries has one; the default of an empty file is True
+            in the unrolled layout, whose entries had them always, and False in the grouped layout.
     """
-    def __init__(self, path, syntax=None, layout=None, sorted=True, notes=None, trailing_notes=None):
+    def __init__(self, path, syntax=None, layout=None, sorted=True, notes=None, trailing_notes=None, timestamps=None):
         self.path = path
         self.syntax = syntax or get_store_file_syntax(path)
         self.layout = "grouped" if self.syntax == "csv" else layout or ("unrolled" if self.syntax == "json" else "grouped")
         self.sorted = sorted
         self.notes = notes or []
         self.trailing_notes = trailing_notes or []
+        self.timestamps = self.layout == "unrolled" if timestamps is None else timestamps
 
     def __repr__(self):
-        return f"FingerprintStoreFile({self.path!r}, syntax={self.syntax!r}, layout={self.layout!r}, sorted={self.sorted!r})"
+        return f"FingerprintStoreFile({self.path!r}, syntax={self.syntax!r}, layout={self.layout!r}, sorted={self.sorted!r}, timestamps={self.timestamps!r})"
 
 def get_store_file_syntax(path, explicit=False):
     """
@@ -188,23 +193,29 @@ def check_entry_fields(entry, syntax="json"):
             if not isinstance(value, list) or not all(isinstance(element, str) for element in value):
                 fail(f"{field} must be a list of strings, not {_describe_value(value, syntax)}")
 
+def _get_locations(entry, other_entry):
+    # the file is named once if both entries are in it
+    if getattr(entry, "file", None) is not None and getattr(entry, "file", None) is getattr(other_entry, "file", None) and getattr(entry, "location", None) is not None:
+        return f"{get_entry_location(other_entry)} and {entry.location}"
+    return f"{get_entry_location(other_entry)} and {get_entry_location(entry)}"
+
 def check_store_entries(entries):
     """
     Raises a :py:class:`FingerprintStoreError` that names the entries if two entries have the same key: the store
-    could then update neither of them, and an update would insert a third one.
+    could then update neither of them, and an update would insert a third one. Also if two entries of one run and
+    limit have different ``append_args``: they run in one simulation.
     """
     entries_by_key = dict()
+    entries_by_record_key = dict()
     for entry in entries:
         key = get_entry_key(entry)
         if key in entries_by_key:
-            other_entry = entries_by_key[key]
-            location, other_location = get_entry_location(entry), get_entry_location(other_entry)
-            if getattr(entry, "file", None) is not None and getattr(entry, "file", None) is getattr(other_entry, "file", None):
-                locations = f"{other_location} and {entry.location}"
-            else:
-                locations = f"{other_location} and {location}"
-            raise FingerprintStoreError(f"{locations} are both the entry of {get_entry_description(entry)}: remove one of them")
+            raise FingerprintStoreError(f"{_get_locations(entry, entries_by_key[key])} are both the entry of {get_entry_description(entry)}: remove one of them")
         entries_by_key[key] = entry
+        other_entry = entries_by_record_key.setdefault(key[:5], entry)
+        if entry.get("append_args", []) != other_entry.get("append_args", []):
+            raise FingerprintStoreError(f"{_get_locations(entry, other_entry)} have different append_args, {other_entry.get('append_args', [])!r} and {entry.get('append_args', [])!r}, "
+                                        f"for the run {get_entry_description(entry).rsplit(' ', 1)[0]}: the ingredients of a run and limit run in one simulation")
 
 def _make_mapping_without_duplicate_keys(pairs, path):
     mapping = dict()
@@ -581,6 +592,10 @@ def parse_fingerprint_store(text, path, syntax=None, get_ini_sim_time_limit=None
     # a file in the sort order of its layout is written sorted, as INET's store (INET plan D2); another file keeps
     # its order, for example the rows of Simu5G's CSV files, which are grouped by area (decision D4)
     store_file.sorted = is_sorted(entries, store_file.layout)
+    # a file keeps timestamps if it had any (INET's store), and an update adds none to a file without them, such as
+    # one converted from a CSV file (decision D5)
+    if entries:
+        store_file.timestamps = any("timestamp" in entry for entry in entries)
     return store_file, entries
 
 def _get_list_field_value(field, value):

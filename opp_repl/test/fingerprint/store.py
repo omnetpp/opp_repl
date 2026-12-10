@@ -1,3 +1,4 @@
+import copy
 import logging
 import os
 import time
@@ -15,45 +16,71 @@ _correct_fingerprint_stores = dict()
 class FingerprintStore:
     """
     The correct fingerprints of a simulation project: a list of entries, one for each (run, sim-time limit,
-    ingredients), read from a store file and written back into it (see :py:mod:`opp_repl.test.fingerprint.formats`).
+    ingredients), read from one or more store files and written back into them (see
+    :py:mod:`opp_repl.test.fingerprint.formats`).
+
+    Each entry remembers its file. Writing writes each file back in the syntax, the layout and the order it was read
+    in: a file that was sorted is sorted again, another file keeps its order. A new entry goes into the file of its
+    run, else into the first file.
     """
-    def __init__(self, simulation_project, file_name):
-        if get_store_file_syntax(file_name) == "csv":
-            # CSV is an exchange format: the store keeps no timestamps and no other field in it
-            raise FingerprintStoreError(f"{file_name}: a CSV file is not a fingerprint store; convert it into a JSON or YAML store with opp_convert_fingerprint_store")
+    def __init__(self, simulation_project, file_names):
         self.simulation_project = simulation_project
-        self.file_name = file_name
-        self.store_file = None
+        # one path, or a list of paths: Simu5G's simulations.csv and simulations_d2d.csv, whose rows need the optional
+        # D2D feature, are two files of one store
+        self.file_names = [file_names] if isinstance(file_names, str) else list(file_names)
+        if not self.file_names:
+            raise FingerprintStoreError("a fingerprint store needs at least one file")
+        for file_name in self.file_names:
+            if get_store_file_syntax(file_name) == "csv":
+                # CSV is an exchange format: the store keeps no timestamps and no other field in it
+                raise FingerprintStoreError(f"{file_name}: a CSV file is not a fingerprint store; convert it into a JSON or YAML store with opp_convert_fingerprint_store")
+        self.store_files = None
         self.entries = None
 
     def read(self):
-        _logger.info(f"Reading fingerprints from {self.file_name}")
-        self.store_file, self.entries = read_fingerprint_store_file(self.file_name)
+        store_files = []
+        entries = []
+        for file_name in self.file_names:
+            if os.path.exists(file_name):
+                _logger.info(f"Reading fingerprints from {file_name}")
+                store_file, file_entries = read_fingerprint_store_file(file_name)
+                store_files.append(store_file)
+                entries += file_entries
+            else:
+                store_files.append(FingerprintStoreFile(file_name))
+        # the files of one store hold no two entries of one key, and give one run and limit the same arguments
+        check_store_entries(entries)
+        self.store_files = store_files
+        self.entries = entries
+
+    def get_entry_file(self, entry):
+        """Returns the file of an entry: its own, or the first file for an entry that is not in a file of the store."""
+        file = getattr(entry, "file", None)
+        return file if any(file is store_file for store_file in self.store_files) else self.store_files[0]
 
     def write(self):
-        if self.store_file is None:
-            self.store_file = FingerprintStoreFile(self.file_name)
         entries = self.get_entries()
         # find_entry() finds no entry of a key that two entries have, so such a file would break the next update
         check_store_entries(entries)
-        if self.store_file.sorted:
-            entries.sort(key=get_sort_key_function(self.store_file.layout))
-        _logger.info(f"Writing fingerprints to {self.file_name}")
-        write_fingerprint_store_file(self.store_file, entries)
+        for store_file in self.store_files:
+            self.write_file(store_file)
+
+    def write_file(self, store_file):
+        file_entries = [entry for entry in self.get_entries() if self.get_entry_file(entry) is store_file]
+        _logger.info(f"Writing fingerprints to {store_file.path}")
+        write_fingerprint_store_file(store_file, file_entries)
 
     def ensure(self):
-        if os.path.exists(self.file_name):
-            self.read()
-        else:
-            self.store_file = FingerprintStoreFile(self.file_name)
-            self.entries = []
-            self.write()
+        self.read()
+        for store_file in self.store_files:
+            if not os.path.exists(store_file.path):
+                self.write_file(store_file)
 
     def clear(self):
         self.entries = []
 
     def reset(self):
-        self.store_file = None
+        self.store_files = None
         self.entries = None
 
     def get_entries(self):
@@ -98,25 +125,57 @@ class FingerprintStore:
 
     def insert_fingerprint(self, fingerprint, ingredients="tplx", test_result=None, working_directory=os.getcwd(), ini_file="omnetpp.ini", config="General", run_number=0, sim_time_limit=None, itervars="$repetition==0", timestamp=None):
         # assert test_result == "ERROR" or sim_time_limit is not None
-        self.get_entries().append(FingerprintStoreEntry({"working_directory": working_directory,
-                                   "ini_file": ini_file,
-                                   "config": config,
-                                   "run_number": run_number,
-                                   "sim_time_limit": sim_time_limit,
-                                   "test_result": test_result,
-                                   "ingredients": ingredients,
-                                   "fingerprint": fingerprint,
-                                   "timestamp": time.time() if timestamp is None else timestamp,
-                                   "itervars": itervars}, self.store_file))
+        entries = self.get_entries()
+        run_key = (working_directory, ini_file, config, run_number)
+        run_indices = [index for index, entry in enumerate(entries) if get_entry_key(entry)[:4] == run_key]
+        record_indices = [index for index in run_indices if entries[index]["sim_time_limit"] == sim_time_limit]
+        if record_indices:
+            # another ingredient of a stored run and limit: it is in the same file and has the same tags, arguments and
+            # notes, so that it joins the record of the others
+            sibling = entries[record_indices[-1]]
+            copied_fields = [field for field in sibling if field not in ENTRY_FIELDS]
+        elif run_indices:
+            # another limit of a stored run: it runs with the same arguments, and has the same tags
+            sibling = entries[run_indices[-1]]
+            copied_fields = [field for field in ["append_args", "tags"] if field in sibling]
+        else:
+            sibling = None
+            copied_fields = []
+        file = self.get_entry_file(sibling) if sibling is not None else self.store_files[0]
+        entry = FingerprintStoreEntry({"working_directory": working_directory,
+                                       "ini_file": ini_file,
+                                       "config": config,
+                                       "run_number": run_number,
+                                       "sim_time_limit": sim_time_limit,
+                                       "test_result": test_result,
+                                       "ingredients": ingredients,
+                                       "fingerprint": fingerprint}, file)
+        if timestamp is not None or file.timestamps:
+            entry["timestamp"] = time.time() if timestamp is None else timestamp
+        entry["itervars"] = itervars
+        for field in copied_fields:
+            entry[field] = copy.deepcopy(sibling[field])
+        # the place of the entry in a file that is not sorted: after the other ingredients of its run and limit, else
+        # after the last entry of its working directory in the file, else at the end
+        if record_indices:
+            index = record_indices[-1] + 1
+        else:
+            directory_indices = [index for index, other_entry in enumerate(entries)
+                                 if other_entry["working_directory"] == working_directory and self.get_entry_file(other_entry) is file]
+            index = directory_indices[-1] + 1 if directory_indices else len(entries)
+        entries.insert(index, entry)
 
     def update_fingerprint(self, fingerprint, timestamp=None, **kwargs):
         entry = self.find_entry(**kwargs)
         if entry:
-            # the timestamp tells when the value last changed, so an unchanged value
-            # leaves the entry as it is
+            # the timestamp tells when the value last changed, so an unchanged value leaves the entry as it is; a
+            # store whose file keeps no timestamps gets none
             if entry["fingerprint"] != fingerprint:
                 entry["fingerprint"] = fingerprint
-                entry["timestamp"] = time.time() if timestamp is None else timestamp
+                if timestamp is not None:
+                    entry["timestamp"] = timestamp
+                elif self.get_entry_file(entry).timestamps:
+                    entry["timestamp"] = time.time()
         else:
             self.insert_fingerprint(fingerprint, timestamp=timestamp, **kwargs)
 
@@ -125,5 +184,7 @@ class FingerprintStore:
 
 def get_correct_fingerprint_store(simulation_project):
     if not simulation_project in _correct_fingerprint_stores:
-        _correct_fingerprint_stores[simulation_project] = FingerprintStore(simulation_project, simulation_project.get_full_path(simulation_project.fingerprint_store))
+        file_names = simulation_project.fingerprint_store
+        file_names = [file_names] if isinstance(file_names, str) else file_names
+        _correct_fingerprint_stores[simulation_project] = FingerprintStore(simulation_project, [simulation_project.get_full_path(file_name) for file_name in file_names])
     return _correct_fingerprint_stores[simulation_project]

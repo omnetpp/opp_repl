@@ -345,7 +345,7 @@ class OrderTestCase(StoreFileTestCase):
         text = json.dumps(entries, indent=True)
         self.write_file("store.json", text)
         store = self.make_store("store.json")
-        self.assertFalse(store.get_entries() and store.store_file.sorted)
+        self.assertFalse(store.get_entries() and store.store_files[0].sorted)
         store.write()
         self.assertEqual(self.read_file("store.json"), text)
         self.write_file("store.yaml", MULTIHOP_D2D_YAML)
@@ -356,7 +356,7 @@ class OrderTestCase(StoreFileTestCase):
     def test_a_sorted_file_stays_sorted(self):
         self.write_file("store.json", INET_STORE_SLICE)
         store = self.make_store("store.json")
-        self.assertTrue(store.get_entries() and store.store_file.sorted)
+        self.assertTrue(store.get_entries() and store.store_files[0].sorted)
         store.insert_fingerprint("0000-0000", ingredients="tplx", test_result="PASS", working_directory="examples/a", ini_file="omnetpp.ini", config="General", run_number=0, sim_time_limit="1s")
         store.write()
         entries = json.loads(self.read_file("store.json"))
@@ -515,6 +515,112 @@ class CsvTestCase(StoreFileTestCase):
         self.assertEqual(formats.get_store_file_syntax("with-veins.csv.off", explicit=True), "csv")
         with self.assertRaisesRegex(formats.FingerprintStoreError, r"with-veins\.csv\.off: unknown kind of fingerprint store file"):
             formats.get_store_file_syntax("with-veins.csv.off")
+
+class SeveralFilesTestCase(StoreFileTestCase):
+    """A store of several files, such as Simu5G's simulations.csv and simulations_d2d.csv converted (decision D3)."""
+    def setUp(self):
+        super().setUp()
+        self.texts = dict()
+        for name, csv_text in [("simulations.yaml", SIMU5G_SIMULATIONS_CSV_SLICE), ("simulations_d2d.yaml", SIMU5G_SIMULATIONS_D2D_CSV_SLICE)]:
+            store_file, entries = parse_csv(csv_text)
+            self.texts[name] = convert(store_file, entries, name)
+            self.write_file(name, self.texts[name])
+
+    def make_simu5g_store(self):
+        return self.make_store("simulations.yaml", "simulations_d2d.yaml")
+
+    def test_each_entry_goes_back_into_its_file(self):
+        store = self.make_simu5g_store()
+        self.assertEqual(len(store.get_entries()), 40 + 32)
+        self.assertEqual([store_file.sorted for store_file in store.store_files], [False, False])
+        store.write()
+        for name, text in self.texts.items():
+            self.assertEqual(self.read_file(name), text)
+
+    def test_an_entry_in_two_files(self):
+        self.write_file("other.yaml", MULTIHOP_D2D_YAML)
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"simulations_d2d\.yaml: record 4 and .*other\.yaml: record 1 are both the entry of simulations/lte/d2d_multihop -f omnetpp\.ini -c MultihopD2D -r 0 1\.5s tplx"):
+            self.make_store("simulations.yaml", "simulations_d2d.yaml", "other.yaml").get_entries()
+
+    def test_a_new_ingredient_joins_the_record_of_its_run(self):
+        store = self.make_simu5g_store()
+        store.update_fingerprint("1234-abcd", ingredients="~tND", test_result="PASS", working_directory="simulations/lte/d2d_multihop", ini_file="omnetpp.ini",
+                                 config="MultihopD2D", run_number=0, sim_time_limit="1.5s")
+        store.write()
+        self.assertEqual(self.read_file("simulations.yaml"), self.texts["simulations.yaml"])
+        self.assertEqual(self.read_file("simulations_d2d.yaml"), self.texts["simulations_d2d.yaml"].replace("    sz: b0ab-80ed\n", "    sz: b0ab-80ed\n    ~tND: 1234-abcd\n"))
+
+    def test_a_new_run_goes_after_its_working_directory_or_at_the_end_of_the_first_file(self):
+        store = self.make_simu5g_store()
+        key = dict(ini_file="omnetpp.ini", run_number=0, sim_time_limit="5s", ingredients="tplx", test_result="PASS")
+        store.insert_fingerprint("1111-1111", working_directory="simulations/channelmodel", config="Other", **key)
+        store.insert_fingerprint("2222-2222", working_directory="simulations/new", config="General", **key)
+        store.write()
+        configs = [entry["config"] for entry in parse(self.read_file("simulations.yaml"), "simulations.yaml")]
+        self.assertEqual(list(dict.fromkeys(configs)),
+                         ["Standalone", "VoIP-DL", "VoIP-UL", "InH-38901", "UMi-38901", "UMa-38901", "RMa-38901", "Other", "CBR-DL", "CBR-UL", "SchedulersTest", "General"])
+        self.assertEqual(self.read_file("simulations_d2d.yaml"), self.texts["simulations_d2d.yaml"])
+
+    def test_a_new_limit_of_a_stored_run_has_its_arguments_and_tags(self):
+        store = self.make_simu5g_store()
+        store.insert_fingerprint("1111-1111", working_directory="simulations/lte/d2d_multihop", ini_file="omnetpp.ini", config="MultihopD2D-rangeCheck", run_number=0,
+                                 sim_time_limit="3s", ingredients="tplx", test_result="PASS")
+        entry = store.find_entry(working_directory="simulations/lte/d2d_multihop", ini_file="omnetpp.ini", config="MultihopD2D-rangeCheck", run_number=0, sim_time_limit="3s", ingredients="tplx")
+        self.assertEqual((entry["append_args"], entry["tags"], "notes" in entry, "timestamp" in entry), (["--warmup-period=0s"], ["radio", "nofading"], False, False))
+        self.assertIs(entry.file, store.store_files[1])
+
+    def test_a_missing_file_is_created(self):
+        store = self.make_store("simulations.yaml", "new.yaml")
+        self.assertEqual(len(store.get_entries()), 40)
+        self.assertEqual(self.read_file("new.yaml"), "format: opp-fingerprint-store\nversion: 1\nrecords: []\n")
+        self.assertEqual(self.read_file("simulations.yaml"), self.texts["simulations.yaml"])
+
+    def test_the_store_of_a_project_with_two_files(self):
+        folder = self.folder.name
+        class Project:
+            fingerprint_store = ["simulations.yaml", "simulations_d2d.yaml"]
+            def get_full_path(self, path):
+                return os.path.join(folder, path)
+        store = store_module.get_correct_fingerprint_store(Project())
+        self.assertEqual(store.file_names, [self.get_path("simulations.yaml"), self.get_path("simulations_d2d.yaml")])
+        self.assertEqual(len(store.get_entries()), 72)
+
+class TimestampTestCase(StoreFileTestCase):
+    """A store keeps timestamps if its file had any (decision D5)."""
+    def test_a_store_with_timestamps_sets_them(self):
+        self.write_file("store.json", INET_STORE_SLICE)
+        store = self.make_store("store.json")
+        key = dict(working_directory="examples/adhoc/hostautoconf", ini_file="omnetpp.ini", config="General", run_number=0, sim_time_limit="100s")
+        store.update_fingerprint("2222-2222", ingredients="tplx", **key)
+        store.update_fingerprint("3333-3333", ingredients="~tNlb", **key)
+        self.assertGreater(store.find_entry(ingredients="tplx", **key)["timestamp"], 1795460115.3316286)
+        self.assertEqual(list(store.find_entry(ingredients="~tNlb", **key)), formats.ENTRY_FIELDS)
+
+    def test_a_store_without_timestamps_gets_none(self):
+        self.write_file("store.yaml", MULTIHOP_D2D_YAML)
+        store = self.make_store("store.yaml")
+        key = dict(working_directory="simulations/lte/d2d_multihop", ini_file="omnetpp.ini", config="MultihopD2D", run_number=0, sim_time_limit="1.5s")
+        store.update_fingerprint("2222-2222", ingredients="tplx", **key)
+        store.update_fingerprint("3333-3333", ingredients="~tND", test_result="PASS", **key)
+        store.write()
+        self.assertEqual(self.read_file("store.yaml"), MULTIHOP_D2D_YAML.replace("9f17-605d", "2222-2222").replace("    sz: b0ab-80ed\n", "    sz: b0ab-80ed\n    ~tND: 3333-3333\n"))
+
+    def test_a_new_store(self):
+        for name, has_timestamp in [("store.json", True), ("store.yaml", False)]:
+            with self.subTest(name=name):
+                store = self.make_store(name)
+                store.insert_fingerprint("1111-1111", test_result="PASS", **ENTRY_KEY)
+                self.assertEqual("timestamp" in store.get_entries()[0], has_timestamp)
+
+class AppendArgsCheckTestCase(StoreFileTestCase):
+    def test_the_ingredients_of_a_run_and_limit_have_the_same_arguments(self):
+        self.write_file("store.json", json.dumps([make_entry(append_args=["--warmup-period=0s"]), make_entry("~tNl")]))
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"store\.json: entry 1 and entry 2 have different append_args, \['--warmup-period=0s'\] and \[\], "
+                                                                   r"for the run examples/x -f omnetpp\.ini -c General -r 0 10s: the ingredients of a run and limit run in one simulation"):
+            self.make_store("store.json").get_entries()
+        # another limit is another simulation
+        self.write_file("store.json", json.dumps([make_entry(append_args=["--warmup-period=0s"]), make_entry("~tNl", sim_time_limit="20s")]))
+        self.assertEqual(len(self.make_store("store.json").get_entries()), 2)
 
 if __name__ == "__main__":
     unittest.main()

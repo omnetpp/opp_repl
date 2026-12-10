@@ -269,7 +269,7 @@ class OmnetppProject:
 # Each is optional and only the kinds that need it declare it (kinds are
 # heterogeneous: some have a result store, some a baseline repo, some a runner).
 #   defaults  — kwargs merged into run_<kind>_tests as if the caller passed them
-#   store     — expected-values file in the project tree (fingerprint/speed JSON)
+#   store     — expected-values file in the project tree (fingerprint JSON or YAML, or a list of them; speed JSON)
 #   baseline  — external repo to check out before the kind runs: {repository, ref or trailer, folder}
 #   runner    — dotted "module:function" ref for a project-specific kind (validation)
 #   sim_time_limits — file of the simulation-time limits of single configs (smoke, statistical)
@@ -410,8 +410,9 @@ class SimulationProject:
             statistics_folder (String):
                 The relative path of scalar statistic result files for statistical tests.
 
-            fingerprint_store (String):
-                The relative path of the JSON fingerprint store for fingerprint tests.
+            fingerprint_store (String or list of strings):
+                The relative path of the fingerprint store for fingerprint tests, a JSON or YAML file, or a list of
+                such paths for a store of several files. See :doc:`Fingerprint tests </fingerprint_tests>`.
 
             speed_store (String):
                 The relative path of the JSON measurement store for speed tests.
