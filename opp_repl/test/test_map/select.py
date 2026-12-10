@@ -24,6 +24,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree
 
+from opp_repl.test.fingerprint.formats import FingerprintStoreError, parse_fingerprint_store
 from opp_repl.test.test_map.build import read_ned_type_table
 from opp_repl.test.test_map.changes import WORKTREE, Changes, Side, get_file_changes, is_commit, _git
 from opp_repl.test.test_map.ndebug import get_simple_function_name
@@ -596,7 +597,9 @@ class ProjectInfo:
         # their CI jobs (test_parameters[kind]["test_selection"]["ci_probe"])
         self.ci_probe_kinds = {kind for kind, parameters in self.test_parameters.items()
                                if isinstance(parameters, dict) and (parameters.get("test_selection") or {}).get("ci_probe")}
-        self.stores ={os.path.normpath(parameters["store"]): kind for kind, parameters in self.test_parameters.items() if isinstance(parameters, dict) and parameters.get("store")}
+        # a fingerprint store can be a list of files
+        self.stores = {os.path.normpath(path): kind for kind, parameters in self.test_parameters.items() if isinstance(parameters, dict) and parameters.get("store")
+                       for path in get_store_paths(parameters["store"])}
         # the folders of the own compiled code of the tests of a kind (rule H4): the support library
         # of the opp tests (lib_folder, else <test_folder>/lib), and the folder of a binary test
         self.test_code_folders = {}
@@ -648,6 +651,14 @@ class ProjectInfo:
         if extension == ".anf":
             return "anf"
         return "data"
+
+def get_store_paths(store):
+    """Returns the paths of the ``store`` of a kind of test: one path, or a list of paths."""
+    return [store] if isinstance(store, str) else list(store)
+
+def read_fingerprint_store_text(text, path):
+    """Returns the entries of the text of a fingerprint store file of any format; no text is a file that does not exist."""
+    return parse_fingerprint_store(text, path)[1] if text else []
 
 def get_fingerprint_store_test_keys(entries, ingredients_list=None):
     """Returns ``{test key: entry without timestamp}`` of the entries of a fingerprint store; the keys are those of ``tests.json``."""
@@ -1375,9 +1386,9 @@ def _select_store(selection, change, project, kind):
         selection.add_kind(kind, "E4", change.path, "the expected results changed")
         return
     try:
-        old_entries = json.loads(change.get_old_text() or "[]")
-        new_entries = json.loads(change.get_new_text() or "[]")
-    except ValueError as e:
+        old_entries = read_fingerprint_store_text(change.get_old_text(), change.path)
+        new_entries = read_fingerprint_store_text(change.get_new_text(), change.path)
+    except FingerprintStoreError as e:
         selection.add_kind(kind, "E1", change.path, f"the store does not parse: {e}")
         return
     old_keys = get_fingerprint_store_test_keys(old_entries)
@@ -1748,13 +1759,13 @@ def _get_test_universe(kind, project, target_side, test_map=None, changed_paths=
         store = parameters.get("store")
         if not store:
             return None
-        text = target_side.read(os.path.normpath(store))
-        if text is None:
-            return []
-        try:
-            entries = json.loads(text)
-        except ValueError:
-            return None
+        entries = []
+        for path in get_store_paths(store):
+            # a file that does not exist at C holds no test
+            try:
+                entries += read_fingerprint_store_text(target_side.read(os.path.normpath(path)), path)
+            except FingerprintStoreError:
+                return None
         return list(get_fingerprint_store_test_keys(entries, parameters.get("defaults", {}).get("ingredients_list")))
     defaults = project.test_parameters.get(kind, {}).get("defaults", {})
     test_folder = defaults.get("test_folder")

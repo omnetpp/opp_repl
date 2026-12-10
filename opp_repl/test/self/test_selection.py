@@ -175,7 +175,7 @@ SOURCES = {
     "tests/unit/Support.h": "#pragma once\n",
     "tests/unit/lib/L.cc": "int l() { return 0; }\n",
     "store.json": json.dumps([{"working_directory": "examples", "ini_file": "omnetpp.ini", "config": "One", "run_number": 0, "sim_time_limit": "1s",
-                               "test_result": "PASS", "ingredients": "tplx", "fingerprint": "1111-1111", "timestamp": 1}]),
+                               "test_result": "PASS", "ingredients": "tplx", "fingerprint": "1111-1111", "timestamp": 1, "itervars": "$repetition==0"}]),
 }
 
 def run_entry(run_id, config, normal_end=True):
@@ -375,6 +375,23 @@ class SelectionTestCase(unittest.TestCase):
         entries[0]["fingerprint"] = "2222-2222"
         _, selection = self.select({"store.json": json.dumps(entries)})
         self.assertEqual([(kind, key) for kind, key, _ in selection.tests], [("fingerprint", "fingerprint:examples/omnetpp.ini:One:#0:1s:tplx")])
+
+    def test_a_changed_entry_of_a_yaml_store_of_two_files_selects_its_test(self):
+        # the store of the project: store.json, and a grouped YAML file that is new in the change
+        project = FakeProject(self.root)
+        project.test_parameters = dict(project.test_parameters, fingerprint={"store": ["store.json", "more.yaml"]})
+        self.project = ProjectInfo(project)
+        record = "- {working_directory: examples, config: Two, sim_time_limit: 1s, fingerprints: {tplx: 3333-3333, ~tNl: 4444-4444}}\n"
+        _, selection = self.select({"more.yaml": record})
+        self.assertEqual([(kind, key) for kind, key, _ in selection.tests], [("fingerprint", "fingerprint:examples/omnetpp.ini:Two:#0:1s:tplx"),
+                                                                             ("fingerprint", "fingerprint:examples/omnetpp.ini:Two:#0:1s:~tNl")])
+        from opp_repl.test.test_map.select import _get_test_universe
+        self.assertEqual(_get_test_universe("fingerprint", self.project, Side(self.root, WORKTREE)),
+                         ["fingerprint:examples/omnetpp.ini:One:#0:1s:tplx", "fingerprint:examples/omnetpp.ini:Two:#0:1s:tplx", "fingerprint:examples/omnetpp.ini:Two:#0:1s:~tNl"])
+        # a store that does not parse selects all its tests
+        _, selection = self.select({"more.yaml": record.replace("Two", "No")})
+        self.assertEqual([(kind, reason.rule) for kind, reason in selection.kinds.items()], [("fingerprint", "E1")])
+        self.assertIn("config must be a string, not False", str(selection.kinds["fingerprint"]))
 
     def test_a_file_of_the_ci_jobs_selects_all(self):
         for path in (".github/workflows/tests.yml", "_scripts/ci/build.sh"):
