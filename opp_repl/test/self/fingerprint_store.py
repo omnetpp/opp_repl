@@ -477,10 +477,19 @@ class CsvTestCase(StoreFileTestCase):
         for row, pattern in [("/x/, -c A, 1s, 1111-1111/tplx, PASS", r"line 1: a row has 6 columns .*, not 5"),
                              ("/x/, -c A, 1s, 1111-1111/tplx, OK, radio", r"the expected result must be one of PASS, FAIL, ERROR, not 'OK'"),
                              ("/x/, -c A, 1s, 1111-1111, PASS, radio", r"a fingerprint is a value and its ingredients, such as 9f17-605d/tplx, not '1111-1111'"),
-                             ("/x/, -c A, 1s, , PASS, radio", r"the row has no fingerprint")]:
+                             ("/x/, -c A, 1s, , PASS, radio", r"the row has no fingerprint"),
+                             ("x/, -c A, 1s, 1111-1111/tplx, PASS, radio", r"line 1: the working directory 'x/' is relative to the folder of the runner, which the file does not name"),
+                             ("., -c A, 1s, 1111-1111/tplx, PASS, radio", r"the working directory '\.' is relative to the folder of the runner")]:
             with self.subTest(row=row):
                 with self.assertRaisesRegex(formats.FingerprintStoreError, pattern):
                     parse_csv(row + "\n")
+
+    def test_the_root_of_the_project_as_the_working_directory(self):
+        entries = parse_csv("/, -c A, 1s, 1111-1111/tplx, PASS, radio\n")[1]
+        self.assertEqual(entries[0]["working_directory"], ".")
+        text = formats.format_fingerprint_store(formats.FingerprintStoreFile("simulations.csv"), entries)
+        self.assertEqual(text.splitlines()[1].split(",")[0], "/./")
+        self.assertEqual(parse_csv(text)[1], entries)
 
     def test_an_empty_limit_is_the_limit_of_the_ini_file(self):
         text = "/x/, -c A, , 1111-1111/tplx, PASS, radio\n"

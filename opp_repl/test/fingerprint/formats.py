@@ -476,7 +476,11 @@ def _read_csv_entries(text, store_file, get_ini_sim_time_limit=None):
         if len(columns) != len(CSV_COLUMNS):
             fail(f"a row has {len(CSV_COLUMNS)} columns ({', '.join(CSV_COLUMNS)}), not {len(columns)}")
         working_directory, args, sim_time_limit, fingerprints, test_result, tags = columns
-        working_directory = working_directory.strip("/")
+        # the runners take /x/ as relative to the root of the project, and x/ as relative to their own folder, which
+        # the file does not name
+        if not working_directory.startswith("/"):
+            fail(f"the working directory {working_directory!r} is relative to the folder of the runner, which the file does not name; write it as /x/, relative to the root of the project")
+        working_directory = working_directory.strip("/") or "."
         ini_file, config, run_number, append_args = _parse_csv_args(args, fail)
         if test_result not in TEST_RESULTS:
             fail(f"the expected result must be one of {', '.join(TEST_RESULTS)}, not {test_result!r}")
