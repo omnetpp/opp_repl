@@ -685,6 +685,14 @@ class SelectionTestCase(unittest.TestCase):
         _, selection = self.select({"fake.opp": opp_text(old_ref, cpp_folders=["src"])})
         self.assertEqual([reason.rule for reason in selection.everything], ["R11"])
 
+    def test_the_switch_of_the_recorded_environments_selects_no_test(self):
+        # it writes the environment of each new value into the store, and changes no value
+        old_ref, _ = self.make_statistics_pins()
+        parameters = {"statistical": {"defaults": {"mode": "release"}, "baseline": {"repository": "x/statistics", "ref": old_ref, "folder": "statistics"}},
+                      "fingerprint": {"recorded_with": True}}
+        _, selection = self.select({"fake.opp": f"SimulationProject(name=\"fake\", test_parameters={parameters!r})\n"})
+        self.assertEqual((selection.everything, selection.kinds, selection.tests), ([], {}, []))
+
     def test_the_feature_tests_are_selected_by_the_class_of_the_file(self):
         _, selection = self.select({"src/a.cc": SOURCES["src/a.cc"].replace("return 1;", "return 5;")})
         self.assertEqual({kind: reason.rule for kind, reason in selection.kinds.items()}, {"feature": "V1", "validation": "V1"})

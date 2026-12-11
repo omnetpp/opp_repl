@@ -41,8 +41,9 @@ BUILD_FILE_NAMES = {"Makefile", "makefrag", ".oppbuildspec", ".oppfeatures", ".o
 # fields of a .opp file that do not change the outcome of a test: the fields of GitHub, and the fields that only the
 # selection reads (the CI files of rule H6, and the repository of the maps)
 HARMLESS_PROJECT_FIELDS = {"github_owner", "github_repository", "github_workflows", "ci_files", "test_map_repository"}
-# the test parameters of a kind that do not change the outcome of a test: the parameters of the selection
-HARMLESS_TEST_PARAMETERS = {"test_selection"}
+# the test parameters of a kind that do not change the outcome of a test: the parameters of the selection, and the
+# switch that writes the environment of each new fingerprint value into the store
+HARMLESS_TEST_PARAMETERS = {"test_selection", "recorded_with"}
 # the test_parameters kinds that do not run tests
 NON_TEST_KINDS = {"coverage"}
 # files of a harness commit that do not change the outcome of a test (rules H1 and H5)
