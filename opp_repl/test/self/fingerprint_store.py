@@ -5,7 +5,6 @@ Tests the fingerprint store: how it reads and writes its files, and the checks o
 The tests build and run no simulation. They write store files into a temporary folder.
 """
 
-import contextlib
 import importlib
 import io
 import json
@@ -1042,8 +1041,7 @@ class UpdateTheEnvironmentTestCase(StoreFileTestCase):
         def get_fingerprint_environment(simulation_project, mode):
             calls.append((simulation_project, mode))
             return NEW_ENVIRONMENT
-        # the progress lines of the update go to the standard output
-        with unittest.mock.patch.object(fingerprint_task, "get_fingerprint_environment", get_fingerprint_environment), contextlib.redirect_stdout(io.StringIO()):
+        with unittest.mock.patch.object(fingerprint_task, "get_fingerprint_environment", get_fingerprint_environment):
             results = update_tasks.run(output_stream=io.StringIO())
         self.assertEqual([result.result for result in results.results], ["UPDATE", "UPDATE", "KEEP"])
         return project, calls
@@ -1067,6 +1065,56 @@ class UpdateTheEnvironmentTestCase(StoreFileTestCase):
         self.assertEqual(calls, [])
         self.assertNotIn("recorded_with", self.read_file("simulations_d2d.yaml"))
         self.assertIn("1234-5678", self.read_file("simulations_d2d.yaml"))
+
+class TestTheEnvironmentTestCase(StoreFileTestCase):
+    """A fingerprint test names the parts of the environment that differ from those of a FAIL's value (decision D8)."""
+    def make_project(self, recorded_with):
+        store_file, entries = parse_csv(SIMU5G_SIMULATIONS_D2D_CSV_SLICE)
+        for entry in entries:
+            if entry["config"] == "MultihopD2D" and recorded_with is not None:
+                entry["recorded_with"] = recorded_with
+        self.write_file("simulations_d2d.yaml", convert(store_file, entries, "simulations_d2d.yaml"))
+        project = SimulationProject(name="fingerprint_store_test", root_folder=self.folder.name, test_parameters={"fingerprint": {"store": ["simulations_d2d.yaml"]}})
+        project.simulation_configs = [SimulationConfig(project, "simulations/lte/d2d_multihop", "omnetpp.ini", "MultihopD2D", num_runs=1)]
+        project._simulation_configs_freshness_key = project._compute_simulation_configs_freshness_key()
+        return project
+
+    def run_tests(self, recorded_with):
+        """Runs the tests of MultihopD2D, whose tplx and sz values changed; returns the results, the summary line and the calls of get_fingerprint_environment()."""
+        project = self.make_project(recorded_with)
+        calls = []
+        def get_fingerprint_environment(simulation_project, mode):
+            calls.append((simulation_project, mode))
+            return NEW_ENVIRONMENT
+        with unittest.mock.patch.object(fingerprint_task, "get_fingerprint_environment", get_fingerprint_environment):
+            tasks = fingerprint_task.get_fingerprint_test_tasks(simulation_project=project, stored_only=True, ingredients_list=["tplx", "tilx", "~tNl", "sz"], build=False, concurrent=False)
+        stdout = "Fingerprint mismatch! calculated: 1111-1111/tplx, 38a7-1d23/tilx, 79d7-72ec/~tNl, 2222-2222/sz expected\n"
+        tasks.tasks[0].tasks[0].simulation_task.run = lambda **kwargs: SimulationTaskResult(subprocess_result=types.SimpleNamespace(returncode=0, stderr="", stdout=stdout))
+        output = io.StringIO()
+        with unittest.mock.patch.object(fingerprint_task, "get_fingerprint_test_tasks", lambda **kwargs: tasks):
+            results = fingerprint_task.run_fingerprint_tests(simulation_project=project, build=False, output_stream=output)
+        results = list(fingerprint_task.get_fingerprint_test_results(results))
+        return results, output.getvalue().strip().splitlines()[-1], calls
+
+    def test_a_fail_names_the_parts_that_differ(self):
+        results, summary, calls = self.run_tests(OLD_ENVIRONMENT)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([(result.task.ingredients, result.result) for result in results], [("tplx", "FAIL"), ("tilx", "PASS"), ("~tNl", "PASS"), ("sz", "FAIL")])
+        self.assertEqual(results[0].reason, "Fingerprint mismatch (recorded with omnetpp-6.4.0 and gcc-13.3.0, running with omnetpp-6.5.0 and clang-18.1.3)")
+        self.assertIsNone(results[1].reason)
+        self.assertEqual(summary, "2 of 2 FAILs were recorded in another environment: 2 with another omnetpp (omnetpp-6.4.0), 2 with another compiler (gcc-13.3.0)")
+
+    def test_a_fail_in_the_recorded_environment(self):
+        results, summary, calls = self.run_tests(NEW_ENVIRONMENT)
+        self.assertEqual(results[0].reason, "Fingerprint mismatch")
+        self.assertEqual(summary, "0 of 2 FAILs were recorded in another environment")
+
+    def test_a_store_without_environments(self):
+        # INET's store: the environment is not computed, and the output is as before
+        results, summary, calls = self.run_tests(None)
+        self.assertEqual(calls, [])
+        self.assertEqual(results[0].reason, "Fingerprint mismatch")
+        self.assertNotIn("environment", summary)
 
 if __name__ == "__main__":
     unittest.main()

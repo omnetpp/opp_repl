@@ -236,3 +236,30 @@ def describe_environment_differences(differences):
     def describe(index):
         return " and ".join(difference[index] or f"no {difference[0]}" for difference in differences)
     return f"recorded with {describe(1)}, running with {describe(2)}"
+
+def describe_failure_environments(failure_differences):
+    """
+    Returns the line that ends a run of fingerprint tests with FAILs, for example ``12 of 14 FAILs were recorded in
+    another environment: 12 with another inet (inet-4.6.0), 3 with another compiler (gcc-13.3.0)``, from the
+    differences of each FAIL: a list of :py:func:`get_environment_differences`, or None for a FAIL whose value has no
+    recorded environment. Returns None if no FAIL has one: the line would tell nothing. A FAIL whose environment is
+    the recorded one is counted too: then the model changed, not the environment.
+    """
+    known_differences = [differences for differences in failure_differences if differences is not None]
+    if not known_differences:
+        return None
+    other_environment_differences = [differences for differences in known_differences if differences]
+    kinds = dict() # kind -> (count, the recorded parts)
+    for differences in other_environment_differences:
+        for kind, recorded_part, _ in differences:
+            count, recorded_parts = kinds.get(kind, (0, []))
+            recorded_part = recorded_part or f"no {kind}"
+            kinds[kind] = (count + 1, recorded_parts + ([recorded_part] if recorded_part not in recorded_parts else []))
+    text = f"{len(other_environment_differences)} of {len(failure_differences)} FAILs were recorded in another environment"
+    if kinds:
+        text += ": " + ", ".join(f"{count} with another {kind} ({', '.join(recorded_parts[:3])}{', ...' if len(recorded_parts) > 3 else ''})"
+                                 for kind, (count, recorded_parts) in kinds.items())
+    unknown_count = len(failure_differences) - len(known_differences)
+    if unknown_count:
+        text += f"; {unknown_count} {'has' if unknown_count == 1 else 'have'} no recorded environment"
+    return text

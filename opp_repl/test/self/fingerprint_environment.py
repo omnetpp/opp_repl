@@ -279,5 +279,26 @@ class EnvironmentStringTestCase(unittest.TestCase):
         self.assertEqual(differences, [("veins", "veins-5.3", None)])
         self.assertEqual(environment.describe_environment_differences(differences), "recorded with veins-5.3, running with no veins")
 
+class FailureSummaryTestCase(unittest.TestCase):
+    def get_differences(self, recorded_with):
+        return None if recorded_with is None else environment.get_environment_differences(recorded_with, SIMU5G_ENVIRONMENT)
+
+    def test_the_summary_of_the_fails(self):
+        old_inet = SIMU5G_ENVIRONMENT.replace("inet-4.7.0", "inet-4.6.0")
+        old_compiler = "omnetpp-6.5.0; inet-4.7.0; debug; gcc-13.3.0; linux-x86_64-glibc2.39"
+        old_both = "omnetpp-6.5.0; inet-4.5.4; debug; gcc-12.2.0; linux-x86_64-glibc2.39"
+        failure_differences = [self.get_differences(recorded_with) for recorded_with in [old_inet, old_inet, old_compiler, old_both, SIMU5G_ENVIRONMENT, None]]
+        self.assertEqual(environment.describe_failure_environments(failure_differences),
+                         "4 of 6 FAILs were recorded in another environment: 3 with another inet (inet-4.6.0, inet-4.5.4), 2 with another compiler (gcc-13.3.0, gcc-12.2.0); "
+                         "1 has no recorded environment")
+
+    def test_fails_in_the_recorded_environment(self):
+        # the model changed, not the environment
+        self.assertEqual(environment.describe_failure_environments([[], []]), "0 of 2 FAILs were recorded in another environment")
+
+    def test_fails_without_a_recorded_environment(self):
+        self.assertIsNone(environment.describe_failure_environments([None, None]))
+        self.assertIsNone(environment.describe_failure_environments([]))
+
 if __name__ == "__main__":
     unittest.main()
