@@ -32,9 +32,13 @@ SimulationProject(
     # own runner does: stored_only selects the runs, so a stored run other than 0
     # (-r 5, -r 12, ...) runs too, and select_fingerprint runs each at its stored
     # limit, which can differ from the limit of its ini file (lte/demo: 5s, not 20s).
+    # recorded_with makes an update write the environment of each new value (OMNeT++,
+    # INET, mode, compiler, platform) into the store, so that a FAIL can tell a changed
+    # model from a changed environment.
     test_parameters={
         "fingerprint": {"defaults": {"ingredients_list": ["tplx", "tilx", "~tNl", "sz"], "stored_only": True, "select_fingerprint": "shortest"},
-                        "store": "tests/fingerprint/store.json"},
+                        "store": "tests/fingerprint/store.json",
+                        "recorded_with": True},
         # exclude_working_directory_filter drops two groups of configs:
         #   cars          - require the Simu5G_Cars feature (Veins), off by default,
         #                   so they cannot run in the standard build anyway
