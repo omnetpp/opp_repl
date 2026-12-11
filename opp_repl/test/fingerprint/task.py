@@ -14,6 +14,7 @@ from opp_repl.simulation.task import *
 
 from opp_repl.common.ide import *
 from opp_repl.simulation.project import *
+from opp_repl.test.fingerprint.environment import get_fingerprint_environment
 from opp_repl.test.fingerprint.store import *
 from opp_repl.test.simulation import *
 
@@ -620,9 +621,12 @@ class MultipleFingerprintUpdateTasks(MultipleSimulationUpdateTasks):
     def run(self, **kwargs):
         # MultipleSimulationUpdateTasks.run_protected handles the optional build via
         # self.build / self.mode / self.build_engine; no need to duplicate that here.
-        multiple_fingerprint_update_results = super().run(**kwargs)
         simulation_project = self.simulation_project or self.multiple_simulation_tasks.simulation_project
         correct_fingerprint_store = get_correct_fingerprint_store(simulation_project)
+        # the environment of the binaries that the update builds and runs, all of one mode: computed once, before the
+        # simulations, so that a project that cannot be described stops the update before it runs them
+        recorded_with = get_fingerprint_environment(simulation_project, self.mode) if correct_fingerprint_store.records_environment() else None
+        multiple_fingerprint_update_results = super().run(**kwargs)
         for fingerprint_update_result in multiple_fingerprint_update_results.results:
             # An ERROR result changes nothing. Skipped tasks and exception-wrapped results
             # (plain SimulationUpdateTaskResult from the generic ERROR path) have no updates.
@@ -636,11 +640,14 @@ class MultipleFingerprintUpdateTasks(MultipleSimulationUpdateTasks):
                            ini_file=simulation_config.ini_file, config=simulation_config.config, run_number=simulation_task.run_number)
                 stored_fingerprint_entry = correct_fingerprint_store.find_entry(**key)
                 if stored_fingerprint_entry is None:
-                    correct_fingerprint_store.insert_fingerprint(calculated_fingerprint.fingerprint, test_result="PASS", **key)
+                    correct_fingerprint_store.insert_fingerprint(calculated_fingerprint.fingerprint, test_result="PASS", recorded_with=recorded_with, **key)
                 else:
-                    # the simulation finished, so an entry that expected another result now expects PASS
-                    stored_fingerprint_entry["test_result"] = "PASS"
-                    correct_fingerprint_store.update_fingerprint(calculated_fingerprint.fingerprint, **key)
+                    if stored_fingerprint_entry["test_result"] != "PASS":
+                        # the simulation finished, so an entry that expected another result now expects PASS: a new
+                        # meaning of the entry in this environment, even if its value stays
+                        stored_fingerprint_entry["test_result"] = "PASS"
+                        correct_fingerprint_store.record_environment(stored_fingerprint_entry, recorded_with)
+                    correct_fingerprint_store.update_fingerprint(calculated_fingerprint.fingerprint, recorded_with=recorded_with, **key)
         correct_fingerprint_store.write()
         return multiple_fingerprint_update_results
 
