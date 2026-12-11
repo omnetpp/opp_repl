@@ -274,7 +274,8 @@ class OmnetppProject:
 #   runner    — dotted "module:function" ref for a project-specific kind (validation)
 #   sim_time_limits — file of the simulation-time limits of single configs (smoke, statistical)
 #   report    — settings of the kind's report (coverage: exclude, areas, exclude_branches; see the Coverage guide)
-RECOGNISED_TEST_ASPECTS = frozenset({"defaults", "store", "baseline", "runner", "report", "sim_time_limits", "test_selection"})
+#   recorded_with — True: an update writes the environment of each new value into the store (fingerprint)
+RECOGNISED_TEST_ASPECTS = frozenset({"defaults", "store", "baseline", "runner", "report", "sim_time_limits", "test_selection", "recorded_with"})
 
 
 def _validate_test_parameters(test_parameters, project_name):
@@ -286,6 +287,9 @@ def _validate_test_parameters(test_parameters, project_name):
         if unknown:
             raise ValueError(f"test_parameters[{kind!r}] for project {project_name!r} has unknown "
                              f"aspect(s) {sorted(unknown)}; recognised: {sorted(RECOGNISED_TEST_ASPECTS)}")
+        if "recorded_with" in params and not isinstance(params["recorded_with"], bool):
+            raise ValueError(f"test_parameters[{kind!r}]['recorded_with'] for project {project_name!r} must be True or False, "
+                             f"got {params['recorded_with']!r}")
 
 
 def apply_project_test_defaults(kind, kwargs):

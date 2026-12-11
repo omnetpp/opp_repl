@@ -13,6 +13,13 @@ _logger = logging.getLogger(__name__)
 
 _correct_fingerprint_stores = dict()
 
+def get_recorded_with_switch(simulation_project):
+    """
+    Returns the switch ``test_parameters["fingerprint"]["recorded_with"]`` of a project: True if an update writes
+    the environment of each new value into the store files of the project, also into those that have none yet.
+    """
+    return simulation_project is not None and simulation_project.test_parameters.get("fingerprint", {}).get("recorded_with", False)
+
 class FingerprintStore:
     """
     The correct fingerprints of a simulation project: a list of entries, one for each (run, sim-time limit,
@@ -22,6 +29,9 @@ class FingerprintStore:
     Each entry remembers its file. Writing writes each file back in the syntax, the layout and the order it was read
     in: a file that was sorted is sorted again, another file keeps its order. A new entry goes into the file of its
     run, else into the first file.
+
+    An update writes the environment of a new value (the field ``recorded_with``) into the files that keep them: all
+    files if the project turns it on (:py:func:`get_recorded_with_switch`), else the files that already hold one.
     """
     def __init__(self, simulation_project, file_names):
         self.simulation_project = simulation_project
@@ -126,7 +136,21 @@ class FingerprintStore:
     def set_fingerprint(self, fingerprint, **kwargs):
         self.get_entry(**kwargs)["fingerprint"] = fingerprint
 
-    def insert_fingerprint(self, fingerprint, ingredients="tplx", test_result="PASS", working_directory=os.getcwd(), ini_file="omnetpp.ini", config="General", run_number=0, sim_time_limit=None, itervars="$repetition==0", timestamp=None):
+    def records_environment(self, store_file=None):
+        """Returns True if an update writes the environment of a new value into a file of the store, or into any of them."""
+        self.get_entries()
+        store_files = self.store_files if store_file is None else [store_file]
+        return get_recorded_with_switch(self.simulation_project) or any(file.recorded_with for file in store_files)
+
+    def record_environment(self, entry, recorded_with):
+        """
+        Sets the environment in which the value of an entry was recorded, if the file of the entry keeps them. None
+        changes nothing.
+        """
+        if recorded_with is not None and self.records_environment(self.get_entry_file(entry)):
+            entry[RECORDED_WITH_FIELD] = recorded_with
+
+    def insert_fingerprint(self, fingerprint, ingredients="tplx", test_result="PASS", working_directory=os.getcwd(), ini_file="omnetpp.ini", config="General", run_number=0, sim_time_limit=None, itervars="$repetition==0", timestamp=None, recorded_with=None):
         # the test result of a new fingerprint is PASS unless the caller tells otherwise: update_fingerprint() passes
         # its test_result, None if the caller gives none, which also finds an entry of any test result
         if test_result is None:
@@ -159,6 +183,7 @@ class FingerprintStore:
         if timestamp is not None or file.timestamps:
             entry["timestamp"] = time.time() if timestamp is None else timestamp
         entry["itervars"] = itervars
+        self.record_environment(entry, recorded_with)
         for field in copied_fields:
             entry[field] = copy.deepcopy(sibling[field])
         # the place of the entry in a file that is not sorted: after the other ingredients of its run and limit, else
@@ -171,19 +196,20 @@ class FingerprintStore:
             index = directory_indices[-1] + 1 if directory_indices else len(entries)
         entries.insert(index, entry)
 
-    def update_fingerprint(self, fingerprint, timestamp=None, **kwargs):
+    def update_fingerprint(self, fingerprint, timestamp=None, recorded_with=None, **kwargs):
         entry = self.find_entry(**kwargs)
         if entry:
-            # the timestamp tells when the value last changed, so an unchanged value leaves the entry as it is; a
-            # store whose file keeps no timestamps gets none
+            # the timestamp and the environment tell when and where the value was recorded, so an unchanged value
+            # leaves the entry as it is, also in another environment; a store whose file keeps no timestamps gets none
             if entry["fingerprint"] != fingerprint:
                 entry["fingerprint"] = fingerprint
                 if timestamp is not None:
                     entry["timestamp"] = timestamp
                 elif self.get_entry_file(entry).timestamps:
                     entry["timestamp"] = time.time()
+                self.record_environment(entry, recorded_with)
         else:
-            self.insert_fingerprint(fingerprint, timestamp=timestamp, **kwargs)
+            self.insert_fingerprint(fingerprint, timestamp=timestamp, recorded_with=recorded_with, **kwargs)
 
     def remove_fingerprints(self, **kwargs):
         list(map(lambda element: self.entries.remove(element), self.filter_entries(**kwargs)))

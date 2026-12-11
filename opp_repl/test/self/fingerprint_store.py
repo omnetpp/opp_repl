@@ -5,6 +5,7 @@ Tests the fingerprint store: how it reads and writes its files, and the checks o
 The tests build and run no simulation. They write store files into a temporary folder.
 """
 
+import contextlib
 import importlib
 import io
 import json
@@ -937,6 +938,135 @@ class RecordedWithTestCase(StoreFileTestCase):
         old, new = make_recorded_entries(OLD_ENVIRONMENT), make_recorded_entries(NEW_ENVIRONMENT)
         self.assertEqual(select.get_fingerprint_store_test_keys(old), select.get_fingerprint_store_test_keys(new))
         self.assertEqual(select.get_fingerprint_store_test_keys(old), select.get_fingerprint_store_test_keys(make_labeled_entries()))
+
+MULTIHOP_D2D_KEY = dict(working_directory="simulations/lte/d2d_multihop", ini_file="omnetpp.ini", config="MultihopD2D", run_number=0, sim_time_limit="1.5s")
+
+class RecordingTheEnvironmentTestCase(StoreFileTestCase):
+    """An update writes the environment of a new value into the files that keep them (decisions D2 and D6)."""
+    def make_project(self, recorded_with=None, store="store.yaml"):
+        fingerprint_parameters = {"store": store}
+        if recorded_with is not None:
+            fingerprint_parameters["recorded_with"] = recorded_with
+        return SimulationProject(name="fingerprint_store_test", root_folder=self.folder.name, test_parameters={"fingerprint": fingerprint_parameters})
+
+    def make_store(self, *names, recorded_with=None):
+        return store_module.FingerprintStore(self.make_project(recorded_with), [self.get_path(name) for name in names])
+
+    def write_recorded_file(self, name, *environments):
+        return self.write_file(name, format_entries(make_recorded_entries(*environments), name, sorted=False))
+
+    def test_a_kept_value_keeps_its_environment(self):
+        # the value was recorded in the old environment, and checked in the new one
+        self.write_recorded_file("store.yaml", *[OLD_ENVIRONMENT] * 4)
+        text = self.read_file("store.yaml")
+        store = self.make_store("store.yaml", recorded_with=True)
+        for ingredients, fingerprint in [("tplx", "9f17-605d"), ("tilx", "38a7-1d23"), ("~tNl", "79d7-72ec"), ("sz", "b0ab-80ed")]:
+            store.update_fingerprint(fingerprint, ingredients=ingredients, recorded_with=NEW_ENVIRONMENT, **MULTIHOP_D2D_KEY)
+        store.write()
+        self.assertEqual(self.read_file("store.yaml"), text)
+
+    def test_a_new_value_of_one_ingredient(self):
+        self.write_recorded_file("store.yaml", *[OLD_ENVIRONMENT] * 4)
+        store = self.make_store("store.yaml")
+        store.update_fingerprint("1234-5678", ingredients="tilx", recorded_with=NEW_ENVIRONMENT, **MULTIHOP_D2D_KEY)
+        store.write()
+        self.assertIn("    tilx: 1234-5678\n    ~tNl: 79d7-72ec\n    sz: b0ab-80ed\n  recorded_with:\n"
+                      f"    tplx: {OLD_ENVIRONMENT}\n    tilx: {NEW_ENVIRONMENT}\n    ~tNl: {OLD_ENVIRONMENT}\n    sz: {OLD_ENVIRONMENT}\n", self.read_file("store.yaml"))
+
+    def test_a_new_entry(self):
+        self.write_file("store.yaml", MULTIHOP_D2D_YAML)
+        store = self.make_store("store.yaml", recorded_with=True)
+        store.update_fingerprint("3333-3333", ingredients="~tND", test_result="PASS", recorded_with=NEW_ENVIRONMENT, **MULTIHOP_D2D_KEY)
+        store.insert_fingerprint("4444-4444", ingredients="tplx", recorded_with=NEW_ENVIRONMENT, **dict(MULTIHOP_D2D_KEY, sim_time_limit="3s"))
+        store.write()
+        self.assertEqual(self.read_file("store.yaml"),
+                         MULTIHOP_D2D_YAML.replace("    sz: b0ab-80ed\n", f"    sz: b0ab-80ed\n    ~tND: 3333-3333\n  recorded_with:\n    ~tND: {NEW_ENVIRONMENT}\n") +
+                         "- working_directory: simulations/lte/d2d_multihop\n  config: MultihopD2D\n  sim_time_limit: 3s\n  append_args: [--warmup-period=0s]\n  tags: [radio]\n"
+                         f"  fingerprints:\n    tplx: 4444-4444\n  recorded_with: {NEW_ENVIRONMENT}\n")
+
+    def test_the_switch_off_writes_nothing(self):
+        # INET's store stays as it is
+        self.write_file("store.json", INET_STORE_SLICE)
+        for recorded_with in [None, False]:
+            with self.subTest(recorded_with=recorded_with):
+                store = self.make_store("store.json", recorded_with=recorded_with)
+                self.assertFalse(store.records_environment())
+                key = dict(working_directory="examples/adhoc/hostautoconf", ini_file="omnetpp.ini", config="General", run_number=0, sim_time_limit="100s")
+                store.update_fingerprint("2222-2222", ingredients="tplx", recorded_with=NEW_ENVIRONMENT, **key)
+                store.insert_fingerprint("3333-3333", ingredients="sz", recorded_with=NEW_ENVIRONMENT, **key)
+                self.assertFalse(any("recorded_with" in entry for entry in store.get_entries()))
+
+    def test_a_file_that_has_one_keeps_recording(self):
+        # with the switch off, a file of the store with an environment gets them, another file does not
+        self.write_recorded_file("recorded.yaml", None, OLD_ENVIRONMENT)
+        self.write_file("other.yaml", MULTIHOP_D2D_YAML.replace("MultihopD2D", "Other"))
+        store = self.make_store("recorded.yaml", "other.yaml")
+        self.assertTrue(store.records_environment())
+        self.assertEqual([store.records_environment(store_file) for store_file in store.store_files], [True, False])
+        store.update_fingerprint("1234-5678", ingredients="tplx", recorded_with=NEW_ENVIRONMENT, **MULTIHOP_D2D_KEY)
+        store.update_fingerprint("1234-5678", ingredients="tplx", recorded_with=NEW_ENVIRONMENT, **dict(MULTIHOP_D2D_KEY, config="Other"))
+        self.assertEqual(store.find_entry(ingredients="tplx", **MULTIHOP_D2D_KEY)["recorded_with"], NEW_ENVIRONMENT)
+        self.assertNotIn("recorded_with", store.find_entry(ingredients="tplx", **dict(MULTIHOP_D2D_KEY, config="Other")))
+
+    def test_the_switch_is_true_or_false(self):
+        with self.assertRaisesRegex(ValueError, r"test_parameters\['fingerprint'\]\['recorded_with'\] for project 'fingerprint_store_test' must be True or False, got 'yes'"):
+            self.make_project("yes")
+
+class UpdateTheEnvironmentTestCase(StoreFileTestCase):
+    """The fingerprint update writes the environment of the values it records, without simulations."""
+    def make_project(self, recorded_with):
+        store_file, entries = parse_csv(SIMU5G_SIMULATIONS_D2D_CSV_SLICE)
+        # the multicast run expected an error, and now finishes with the same values
+        for entry in entries:
+            if entry["config"] == "D2DMulticast-1to2":
+                entry["test_result"] = "ERROR"
+        self.write_file("simulations_d2d.yaml", convert(store_file, entries, "simulations_d2d.yaml"))
+        project = SimulationProject(name="fingerprint_store_test", root_folder=self.folder.name,
+                                    test_parameters={"fingerprint": {"store": ["simulations_d2d.yaml"], "recorded_with": recorded_with}})
+        project.simulation_configs = [SimulationConfig(project, working_directory, "omnetpp.ini", config, num_runs=2)
+                                      for working_directory, config in [("simulations/lte/d2d_multihop", "MultihopD2D"), ("simulations/lte/d2d_multicast", "D2DMulticast-1to2"),
+                                                                        ("simulations/nr/test_numerology", "MultiCell-CBR-DL")]]
+        project._simulation_configs_freshness_key = project._compute_simulation_configs_freshness_key()
+        return project
+
+    def update(self, recorded_with):
+        """Runs the update of the three runs, in which the tilx of MultihopD2D changes; returns the calls of get_fingerprint_environment()."""
+        project = self.make_project(recorded_with)
+        update_tasks = fingerprint_task.get_update_correct_fingerprint_tasks(simulation_project=project, stored_only=True, ingredients_list=["tplx", "tilx", "~tNl", "sz"], build=False, concurrent=False)
+        for task in update_tasks.tasks:
+            values = [("1234-5678" if (task.simulation_task.simulation_config.config, ingredients) == ("MultihopD2D", "tilx") else task.get_stored_fingerprint_entry(ingredients)["fingerprint"]) + "/" + ingredients
+                      for ingredients in task.ingredients_list]
+            stdout = "Fingerprint mismatch! calculated: " + ", ".join(values) + " expected\n"
+            task.simulation_task.run_protected = lambda stdout=stdout, **kwargs: SimulationTaskResult(subprocess_result=types.SimpleNamespace(returncode=0, stderr="", stdout=stdout))
+        calls = []
+        def get_fingerprint_environment(simulation_project, mode):
+            calls.append((simulation_project, mode))
+            return NEW_ENVIRONMENT
+        # the progress lines of the update go to the standard output
+        with unittest.mock.patch.object(fingerprint_task, "get_fingerprint_environment", get_fingerprint_environment), contextlib.redirect_stdout(io.StringIO()):
+            results = update_tasks.run(output_stream=io.StringIO())
+        self.assertEqual([result.result for result in results.results], ["UPDATE", "UPDATE", "KEEP"])
+        return project, calls
+
+    def test_an_update_writes_the_environment_of_the_new_values(self):
+        project, calls = self.update(True)
+        # computed once, for the mode of the update
+        self.assertEqual(calls, [(project, "debug")])
+        records = formats._load_yaml(self.read_file("simulations_d2d.yaml"), "simulations_d2d.yaml")["records"]
+        records = {record["config"]: record for record in records if record["config"] in ["MultihopD2D", "D2DMulticast-1to2", "MultiCell-CBR-DL"]}
+        # the changed value
+        self.assertEqual(records["MultihopD2D"]["recorded_with"], {"tilx": NEW_ENVIRONMENT})
+        # the entries that expected ERROR now expect PASS in this environment, with the same values
+        self.assertNotIn("test_result", records["D2DMulticast-1to2"])
+        self.assertEqual(records["D2DMulticast-1to2"]["recorded_with"], NEW_ENVIRONMENT)
+        # the kept values
+        self.assertNotIn("recorded_with", records["MultiCell-CBR-DL"])
+
+    def test_the_switch_off(self):
+        project, calls = self.update(False)
+        self.assertEqual(calls, [])
+        self.assertNotIn("recorded_with", self.read_file("simulations_d2d.yaml"))
+        self.assertIn("1234-5678", self.read_file("simulations_d2d.yaml"))
 
 if __name__ == "__main__":
     unittest.main()
