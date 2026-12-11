@@ -14,7 +14,7 @@ from opp_repl.simulation.task import *
 
 from opp_repl.common.ide import *
 from opp_repl.simulation.project import *
-from opp_repl.test.fingerprint.environment import get_fingerprint_environment
+from opp_repl.test.fingerprint.environment import get_fingerprint_environment, get_environment_differences, describe_environment_differences, describe_failure_environments
 from opp_repl.test.fingerprint.store import *
 from opp_repl.test.simulation import *
 
@@ -98,7 +98,7 @@ class FingerprintTestTask(SimulationTestTask):
         from opp_repl.test.test_map.select import get_test_key
         return get_test_key("fingerprint", self)
 
-    def __init__(self, sim_time_limit=None, ingredients="tplx", fingerprint=None, test_result=None, run_append_args=[], tags=[], name="fingerprint test", action="Checking fingerprint", task_result_class=FingerprintTestTaskResult, **kwargs):
+    def __init__(self, sim_time_limit=None, ingredients="tplx", fingerprint=None, test_result=None, run_append_args=[], tags=[], recorded_with=None, fingerprint_environment=None, name="fingerprint test", action="Checking fingerprint", task_result_class=FingerprintTestTaskResult, **kwargs):
         super().__init__(name=name, action=action, task_result_class=task_result_class, **kwargs)
         self.locals = locals()
         self.locals.pop("self")
@@ -110,6 +110,19 @@ class FingerprintTestTask(SimulationTestTask):
         # the extra opp_run arguments of the run, and its tags, from its entry of the store
         self.run_append_args = list(run_append_args)
         self.tags = list(tags)
+        # the environment in which the value was recorded, from its entry, and the environment of this run: they
+        # explain a FAIL, and never change the verdict
+        self.recorded_with = recorded_with
+        self.fingerprint_environment = fingerprint_environment
+
+    def get_recorded_environment_differences(self):
+        """
+        Returns the parts in which the environment of this run differs from the one in which the value was recorded
+        (see :py:func:`get_environment_differences`), or None if either is not known.
+        """
+        if self.recorded_with is None or self.fingerprint_environment is None:
+            return None
+        return get_environment_differences(self.recorded_with, self.fingerprint_environment)
 
     def __repr__(self):
         return repr(self)
@@ -180,6 +193,9 @@ class FingerprintTestTask(SimulationTestTask):
             elif expected_fingerprint != calculated_fingerprint:
                 result = "FAIL"
                 reason = "Fingerprint mismatch"
+                differences = self.get_recorded_environment_differences()
+                if differences:
+                    reason += f" ({describe_environment_differences(differences)})"
             else:
                 result = "PASS"
                 reason = None
@@ -322,7 +338,7 @@ select_fingerprint_aliases = {
     "longest": select_fingerprint_with_largest_sim_time_limit,
 }
 
-def get_fingerprint_test_task(simulation_task, ingredients="tplx", sim_time_limit=None, select_fingerprint=None, baseline_simulation_project=None, **kwargs):
+def get_fingerprint_test_task(simulation_task, ingredients="tplx", sim_time_limit=None, select_fingerprint=None, baseline_simulation_project=None, fingerprint_environment=None, **kwargs):
     if isinstance(select_fingerprint, str):
         if select_fingerprint not in select_fingerprint_aliases:
             raise ValueError(f"unknown select_fingerprint alias {select_fingerprint!r}; expected one of {sorted(select_fingerprint_aliases)}")
@@ -354,7 +370,8 @@ def get_fingerprint_test_task(simulation_task, ingredients="tplx", sim_time_limi
         if sim_time_limit is not None:
             simulation_task.sim_time_limit = sim_time_limit
         return FingerprintTestTask(simulation_task=simulation_task, sim_time_limit=sim_time_limit, ingredients=ingredients, fingerprint=Fingerprint(fingerprint, ingredients), test_result=test_result,
-                                   run_append_args=selected_fingerprint_entry.get("append_args", []), tags=selected_fingerprint_entry.get("tags", []))
+                                   run_append_args=selected_fingerprint_entry.get("append_args", []), tags=selected_fingerprint_entry.get("tags", []),
+                                   recorded_with=selected_fingerprint_entry.get(RECORDED_WITH_FIELD), fingerprint_environment=fingerprint_environment)
     else:
         if sim_time_limit is None:
             sim_time_limit = simulation_task.sim_time_limit
@@ -464,9 +481,14 @@ def get_fingerprint_test_tasks(stored_only=False, tag_filter=None, exclude_tag_f
     def get_tasks(**kwargs):
         multiple_simulation_tasks = get_simulation_tasks(**kwargs)
         simulation_tasks = multiple_simulation_tasks.tasks
+        baseline_project = kwargs.get("baseline_simulation_project") or multiple_simulation_tasks.simulation_project
+        correct_fingerprint_store = get_correct_fingerprint_store(baseline_project)
         if stored_only:
-            baseline_project = kwargs.get("baseline_simulation_project") or multiple_simulation_tasks.simulation_project
-            simulation_tasks = get_stored_simulation_tasks(multiple_simulation_tasks, get_correct_fingerprint_store(baseline_project))
+            simulation_tasks = get_stored_simulation_tasks(multiple_simulation_tasks, correct_fingerprint_store)
+        # the environment of this run explains a FAIL whose value was recorded in another one: computed once, and only
+        # for a store that holds the environments of its values
+        if kwargs.get("fingerprint_environment") is None and any(RECORDED_WITH_FIELD in entry for entry in correct_fingerprint_store.get_entries()):
+            kwargs["fingerprint_environment"] = get_fingerprint_environment(multiple_simulation_tasks.simulation_project, kwargs["mode"])
         fingerprint_test_groups = []
         for simulation_task in simulation_tasks:
             fingerprint_test_groups += [fingerprint_test_group for fingerprint_test_group in collect_fingerprint_test_groups(simulation_task, stored_only=stored_only, **dict(kwargs, pass_keyboard_interrupt=True))
@@ -515,8 +537,30 @@ def run_fingerprint_tests(test_map_records=None, changes=None, test_map=None, ig
         # lazy: the test map imports the coverage module, which imports the simulation modules
         from opp_repl.test.test_map.select import apply_test_map_options
         kwargs = apply_test_map_options("fingerprint", multiple_fingerprint_test_tasks, kwargs, test_map_records=test_map_records, changes=changes, test_map=test_map, ignore_environment=ignore_environment, sample=sample)
-    return multiple_fingerprint_test_tasks.run(**kwargs)
+    multiple_fingerprint_test_results = multiple_fingerprint_test_tasks.run(**kwargs)
+    summary = get_failure_environment_summary(multiple_fingerprint_test_results)
+    if summary:
+        print(summary, file=kwargs.get("output_stream") or sys.stdout)
+    return multiple_fingerprint_test_results
 run_fingerprint_tests.__signature__ = combine_signatures(run_fingerprint_tests, get_fingerprint_test_tasks)
+
+def get_fingerprint_test_results(multiple_test_task_results):
+    """Returns the results of the single fingerprint tests of a run, also those in the results of a group."""
+    for result in multiple_test_task_results.results:
+        if isinstance(result, MultipleTaskResults):
+            yield from get_fingerprint_test_results(result)
+        else:
+            yield result
+
+def get_failure_environment_summary(multiple_test_task_results):
+    """
+    Returns the line that ends a run of fingerprint tests with unexpected FAILs: how many of them were recorded in
+    another environment, by part (see :py:func:`describe_failure_environments`); None if no FAIL has a recorded
+    environment.
+    """
+    failure_differences = [result.task.get_recorded_environment_differences() for result in get_fingerprint_test_results(multiple_test_task_results)
+                           if result.result == "FAIL" and not getattr(result, "expected", True) and isinstance(getattr(result, "task", None), FingerprintTestTask)]
+    return describe_failure_environments(failure_differences) if failure_differences else None
 
 def print_correct_fingerprints(**kwargs):
     multiple_test_tasks = get_fingerprint_test_tasks(**kwargs)
