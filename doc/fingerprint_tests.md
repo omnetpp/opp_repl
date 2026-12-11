@@ -102,7 +102,7 @@ Each element in `r.results` is a `FingerprintTestTaskResult` with:
 - **`result`** — `"PASS"`, `"FAIL"`, `"SKIP"`, `"ERROR"`, or `"CANCEL"`
 - **`expected_result`** — the expected outcome stored alongside the fingerprint (usually `"PASS"`)
 - **`expected`** — `True` when `result` matches `expected_result`
-- **`reason`** — human-readable explanation on non-PASS outcomes (e.g. `"Fingerprint mismatch"`, `"Correct fingerprint not found"`, `"CPU time limit reached at t=0.710039s"`)
+- **`reason`** — human-readable explanation on non-PASS outcomes (e.g. `"Fingerprint mismatch"`, `"Correct fingerprint not found"`, `"CPU time limit reached at t=0.710039s"`); the reason of a FAIL also names the parts of the environment that differ from those in which the value was recorded, if the store keeps them (see [The environment of a value](#the-environment-of-a-value))
 - **`expected_fingerprint`** — the `Fingerprint` object loaded from the store
 - **`calculated_fingerprint`** — the `Fingerprint` object computed by the simulation
 - **`fingerprint_mismatch`** — `True` when the simulation calculated a fingerprint and it differs from the stored one
@@ -236,6 +236,7 @@ string.  Each entry has these fields:
 - **`fingerprint`** — the hash value (e.g. `"856a-c13d"`)
 - **`test_result`** — the expected test outcome: `"PASS"` (usually), `"FAIL"` or `"ERROR"`
 - **`timestamp`** — when the value of the entry last changed, in a file that keeps timestamps (see below)
+- **`recorded_with`** — the environment in which the value was recorded, in a file that keeps them (see [The environment of a value](#the-environment-of-a-value))
 
 An entry can also have these fields, each a list of strings:
 
@@ -320,8 +321,10 @@ by the content of the file:
 
   A record with timestamps has one `timestamp` if all its ingredients have
   the same one, and else a `timestamps` mapping from the ingredients to
-  their timestamps.  The file can also have `notes` before its records, and
-  `trailing_notes` after them.
+  their timestamps.  Likewise, a record has one `recorded_with` string, or
+  a `recorded_with` mapping from the ingredients to their strings.  The
+  file can also have `notes` before its records, and `trailing_notes` after
+  them.
 
 The store checks each file when it reads it.  It stops with an error that
 names the file and the entry if a field has the wrong type, if two entries
@@ -344,6 +347,8 @@ in, and writes the fields of each entry in one fixed order:
   timestamps: a file that has any, as INET's store, or a new unrolled file.
   An update thus adds no timestamp to a file without them, such as one
   converted from a CSV file.
+- An update writes the environment of a value only into a file that keeps
+  them (see below).
 
 You can query or manipulate the store directly:
 
@@ -367,6 +372,74 @@ remove_extra_correct_fingerprints(simulation_project=inet_project)
 ```
 
 After any direct modifications, call `store.write()` to persist the changes.
+
+### The environment of a value
+
+A store can keep the environment in which each value was recorded, in the
+`recorded_with` field of its entry: one string that names OMNeT++, the
+projects that the project uses, the build mode, the compiler and the
+platform.  For a value of Simu5G:
+
+```
+omnetpp-6.5.0; inet-4.7.0; debug; clang-18.1.3; linux-x86_64-glibc2.39
+```
+
+- The version of OMNeT++ and of each used project, recursively, is the
+  `git describe` of its checkout, with the name of the project instead of
+  the prefix of its tags: `inet-4.7.0` at a release tag,
+  `inet-4.7.0-2570-gc3f0cce368` after it, and `inet-gc3f0cce368` without a
+  tag.  It ends with `-dirty` if the checkout has changes in its C++, msg
+  or NED folders, an untracked C++, msg or NED file there included.  A
+  release folder without git gives the content of its `Version` file, and a
+  project with neither gives `<name>-unknown`.  The project's own version
+  is not in the string: its store is in its own repository, whose history
+  gives the code of each value.
+- The compiler is the `CXX` of OMNeT++'s `Makefile.inc` for the mode.
+- The platform has the version of the C library that the simulation
+  executable loads, since the math functions of glibc differ between its
+  versions.  It is not always the one of the system: an OMNeT++ built in a
+  Nix shell loads the glibc of Nix.
+
+The string is provenance, not a key: it explains a value, and the verdict
+of a test never depends on it.
+
+An update writes the string of the current environment into an entry whose
+value it inserts or changes, and into an entry that expected another result
+and now passes.  It leaves an entry with an unchanged value as it is, also
+in another environment.  A new commit of OMNeT++ or INET thus rewrites
+nothing in the store: a string changes only next to a value that changes.
+The update computes the string once, before it runs the simulations.
+
+The update writes the string only into the files that keep it.  A project
+turns it on in the fingerprint test parameters of its `.opp` file:
+
+```python
+test_parameters={"fingerprint": {"store": "tests/fingerprint/store.yaml", "recorded_with": True}}
+```
+
+A file that holds a string keeps recording without the switch, as a file
+with timestamps keeps them.  The bundled `simu5g.opp` turns it on.  INET's
+store has no strings, and stays as it is.
+
+A test of a value that fails names the parts of the environment that
+differ:
+
+```
+Fingerprint mismatch (recorded with omnetpp-6.4.0 and gcc-13.3.0, running with omnetpp-6.5.0 and clang-18.1.3)
+```
+
+A run with unexpected FAILs ends with one line about them:
+
+```
+12 of 14 FAILs were recorded in another environment: 12 with another inet (inet-4.6.0), 3 with another compiler (gcc-13.3.0)
+```
+
+`0 of 14 FAILs were recorded in another environment` says that the model
+changed, not the environment.  The line is left out if no FAIL has a
+recorded environment.
+
+The change-based test selection ignores the field and the switch: neither
+changes an expected value.
 
 ### Selecting runs by their tags
 
@@ -437,6 +510,22 @@ compares it with the input.
 Several inputs go into one output only with `--merge`.  The entries of the
 files then follow each other, and two entries with the same run, limit and
 ingredients stop the conversion.
+
+`--recorded-with ENVIRONMENT` writes an environment string (see
+[The environment of a value](#the-environment-of-a-value)) into every entry
+that has none; an entry that has one keeps it.  `--recorded-with current`
+is the environment of this machine: of the project of `-p` or `--load`,
+and of the mode of `-m`, which has no default, since the values of two
+modes can differ.
+
+```bash
+opp_convert_fingerprint_store tests/fingerprint/simulations.csv -o tests/fingerprint/simulations.yaml --recorded-with current -m debug
+# Wrote tests/fingerprint/simulations.yaml: 696 entries, 174 records, YAML, grouped layout; the entries without an environment were recorded with omnetpp-6.5.0; inet-4.7.0; debug; clang-18.1.3; linux-x86_64-glibc2.39
+```
+
+The stamp states that the values pass in that environment, so it must name
+one in which they do: run the converted store there to confirm it.  A CSV
+file has no column for the string.
 
 A script that reads a store file can use `read_fingerprint_store()`.  It
 returns the entries of a file of any syntax and layout, each with the
