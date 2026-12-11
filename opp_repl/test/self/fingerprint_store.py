@@ -839,5 +839,104 @@ class ConverterTestCase(StoreFileTestCase):
             run(self.get_path("store.json"), "-o", self.get_path("store.csv"), "--drop", "itervars")
         self.assertEqual((exit.exception.code, logs.output), (1, ["ERROR:opp_repl.main:itervars cannot be dropped: every entry has it"]))
 
+OLD_ENVIRONMENT = "omnetpp-6.4.0; inet-4.7.0; debug; gcc-13.3.0; linux-x86_64-glibc2.39"
+NEW_ENVIRONMENT = "omnetpp-6.5.0; inet-4.7.0; debug; clang-18.1.3; linux-x86_64-glibc2.39"
+
+def make_recorded_entries(*environments):
+    """The entries of make_labeled_entries(), the first four with the given environments, the fifth with none."""
+    entries = make_labeled_entries()
+    for entry, environment in zip(entries, environments):
+        if environment is not None:
+            entry["recorded_with"] = environment
+    return entries
+
+class RecordedWithTestCase(StoreFileTestCase):
+    """The environment in which each fingerprint was recorded, in the field recorded_with."""
+    def test_the_unrolled_layout(self):
+        # after the ten fields, before the list fields
+        entries = make_recorded_entries(OLD_ENVIRONMENT)
+        text = format_entries(entries, "store.json", sorted=False)
+        self.assertEqual(list(json.loads(text)[0]), formats.ENTRY_FIELDS[:8] + ["itervars", "recorded_with", "append_args", "tags", "notes"])
+        self.assertNotIn("recorded_with", json.loads(text)[1])
+        self.assertEqual(parse(text, "store.json"), entries)
+
+    def test_one_string_for_a_record(self):
+        entries = make_recorded_entries(*[OLD_ENVIRONMENT] * 4)
+        text = format_entries(entries, "store.yaml", sorted=False)
+        self.assertIn("    sz: b0ab-80ed\n  recorded_with: omnetpp-6.4.0; inet-4.7.0; debug; gcc-13.3.0; linux-x86_64-glibc2.39\n", text)
+        self.assertEqual(parse(text, "store.yaml"), entries)
+
+    def test_a_mapping_when_the_ingredients_differ(self):
+        # a tilx-only re-record in another environment; an ingredient without one is not in the mapping
+        entries = make_recorded_entries(OLD_ENVIRONMENT, NEW_ENVIRONMENT, OLD_ENVIRONMENT, None)
+        text = format_entries(entries, "store.yaml", sorted=False)
+        self.assertEqual(text.count("- working_directory"), 2)
+        self.assertIn("    sz: b0ab-80ed\n  recorded_with:\n    tplx: omnetpp-6.4.0; inet-4.7.0; debug; gcc-13.3.0; linux-x86_64-glibc2.39\n"
+                      "    tilx: omnetpp-6.5.0; inet-4.7.0; debug; clang-18.1.3; linux-x86_64-glibc2.39\n"
+                      "    ~tNl: omnetpp-6.4.0; inet-4.7.0; debug; gcc-13.3.0; linux-x86_64-glibc2.39\n- working_directory", text)
+        self.assertEqual(parse(text, "store.yaml"), entries)
+        text = format_entries(entries, "store.json", layout="grouped", sorted=False)
+        self.assertEqual(json.loads(text)["records"][0]["recorded_with"], {"tplx": OLD_ENVIRONMENT, "tilx": NEW_ENVIRONMENT, "~tNl": OLD_ENVIRONMENT})
+        self.assertEqual(parse(text, "store.json"), entries)
+
+    def test_all_four_formats_convert_into_each_other(self):
+        entries = sorted(make_recorded_entries(OLD_ENVIRONMENT, NEW_ENVIRONMENT, OLD_ENVIRONMENT, None, NEW_ENVIRONMENT), key=formats.get_unrolled_sort_key)
+        formats_ = [("store.json", "unrolled"), ("store.json", "grouped"), ("store.yaml", "unrolled"), ("store.yaml", "grouped")]
+        for name, layout in formats_:
+            text = format_entries(entries, name, layout=layout)
+            for other_name, other_layout in formats_:
+                with self.subTest(source=(name, layout), target=(other_name, other_layout)):
+                    self.assertEqual(parse(format_entries(parse(text, name), other_name, layout=other_layout), other_name), entries)
+
+    def test_a_file_keeps_the_environments_if_it_had_any(self):
+        self.assertFalse(formats.parse_fingerprint_store(INET_STORE_SLICE, "store.json")[0].recorded_with)
+        self.assertFalse(formats.parse_fingerprint_store(MULTIHOP_D2D_YAML, "store.yaml")[0].recorded_with)
+        text = format_entries(make_recorded_entries(None, OLD_ENVIRONMENT), "store.yaml")
+        self.assertTrue(formats.parse_fingerprint_store(text, "store.yaml")[0].recorded_with)
+        self.assertFalse(formats.FingerprintStoreFile("store.yaml").recorded_with)
+
+    def test_wrong_values(self):
+        record = "- {working_directory: x, config: General, sim_time_limit: 1s, fingerprints: {tplx: 1111-1111, sz: 2222-2222}, "
+        for text, pattern in [(record + "recorded_with: 1.5}\n", r"store\.yaml: record 1: recorded_with must be a string, or a mapping from some of the ingredients of the fingerprints to strings, "
+                                                                 r"not 1\.5 \(quote it in a YAML file\)"),
+                              (record + "recorded_with: [a]}\n", r"store\.yaml: record 1: recorded_with must be a string, or a mapping"),
+                              (record + "recorded_with: {tilx: a}}\n", r"store\.yaml: record 1: the ingredients tilx of recorded_with have no fingerprint"),
+                              (record + "recorded_with: {sz: 2}}\n", r"store\.yaml: record 1 \(x -f omnetpp\.ini -c General -r 0 1s sz\): recorded_with must be a string such as "
+                                                                     r"'omnetpp-6\.5\.0; debug; clang-18\.1\.3; linux-x86_64-glibc2\.39', not 2 \(quote it in a YAML file\)")]:
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(formats.FingerprintStoreError, pattern):
+                    parse(text, "store.yaml")
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"store\.json: entry 1 \(.*\): recorded_with must be a string such as .*, not None$"):
+            parse(json.dumps([make_entry(recorded_with=None)]), "store.json")
+
+    def test_a_csv_file_has_no_column_for_it(self):
+        self.write_file("store.yaml", format_entries(make_recorded_entries(OLD_ENVIRONMENT), "store.yaml", sorted=False))
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"store\.csv: the CSV file cannot hold the recorded_with of 1 entries \(simulations/lte/d2d_multihop .* tplx\): "
+                                                                   r"a CSV file has no column for it; drop the field recorded_with to convert without it"):
+            formats.convert_fingerprint_store(self.get_path("store.yaml"), self.get_path("store.csv"))
+        self.assertFalse(os.path.exists(self.get_path("store.csv")))
+        formats.convert_fingerprint_store(self.get_path("store.yaml"), self.get_path("store.csv"), drop=["recorded_with"])
+        self.assertEqual(formats.read_fingerprint_store(self.get_path("store.csv")), make_labeled_entries())
+        # a field that the store knows can be dropped from a file without it
+        formats.convert_fingerprint_store(self.get_path("store.csv"), self.get_path("again.csv"), drop=["recorded_with"])
+
+    def test_a_new_ingredient_does_not_get_the_environment_of_the_others(self):
+        self.write_file("store.yaml", format_entries(make_recorded_entries(*[OLD_ENVIRONMENT] * 4), "store.yaml", sorted=False))
+        store = self.make_store("store.yaml")
+        key = dict(working_directory="simulations/lte/d2d_multihop", ini_file="omnetpp.ini", config="MultihopD2D", run_number=0, sim_time_limit="1.5s")
+        store.insert_fingerprint("3333-3333", ingredients="~tND", **key)
+        entry = store.find_entry(ingredients="~tND", **key)
+        self.assertNotIn("recorded_with", entry)
+        self.assertEqual((entry["append_args"], entry["tags"]), (["--warmup-period=0s"], ["radio", "nofading"]))
+        store.write()
+        self.assertIn("    ~tND: 3333-3333\n  recorded_with:\n    tplx: omnetpp-6.4.0", self.read_file("store.yaml"))
+
+    def test_the_test_map_ignores_it(self):
+        # a new environment does not change the expected value, so it selects no test
+        select = importlib.import_module("opp_repl.test.test_map.select")
+        old, new = make_recorded_entries(OLD_ENVIRONMENT), make_recorded_entries(NEW_ENVIRONMENT)
+        self.assertEqual(select.get_fingerprint_store_test_keys(old), select.get_fingerprint_store_test_keys(new))
+        self.assertEqual(select.get_fingerprint_store_test_keys(old), select.get_fingerprint_store_test_keys(make_labeled_entries()))
+
 if __name__ == "__main__":
     unittest.main()

@@ -41,6 +41,11 @@ REQUIRED_FIELDS = [field for field in ENTRY_FIELDS if field != "timestamp"]
 # the optional fields that hold a list of strings, in their order after ENTRY_FIELDS: the extra opp_run arguments
 # of the run, the labels of the run, and the comments of the entry; an absent field is the same as an empty list
 LIST_FIELDS = ["append_args", "tags", "notes"]
+# the optional field that names the environment in which the fingerprint was recorded, such as
+# omnetpp-6.5.0; inet-4.7.0; debug; clang-18.1.3; linux-x86_64-glibc2.39 (opp_repl.test.fingerprint.environment)
+RECORDED_WITH_FIELD = "recorded_with"
+# the fields that the store knows, in the order of the unrolled layout: the ten fields, the environment, the lists
+UNROLLED_FIELDS = ENTRY_FIELDS + [RECORDED_WITH_FIELD] + LIST_FIELDS
 TEST_RESULTS = ["PASS", "FAIL", "ERROR"]
 STRING_FIELDS = ["working_directory", "ini_file", "config", "ingredients", "fingerprint", "itervars"]
 
@@ -50,11 +55,12 @@ STORE_FORMAT_VERSION = 1
 HEADER_FIELDS = ["format", "version", "notes", "records", "trailing_notes"]
 # the fields that a record of the grouped layout leaves out when they have this value, and that reading restores
 RECORD_DEFAULTS = {"ini_file": "omnetpp.ini", "run_number": 0, "test_result": "PASS", "itervars": "$repetition==0"}
-# the fields of a record, in their order, before the other fields, the fingerprints and the timestamps
+# the fields of a record, in their order, before the other fields, the fingerprints, the timestamps and the environments
 RECORD_FIELDS = ["working_directory", "ini_file", "config", "run_number", "sim_time_limit", "test_result", "itervars"] + LIST_FIELDS
 REQUIRED_RECORD_FIELDS = ["working_directory", "config", "sim_time_limit"]
-# the fields of an entry that differ between the entries of one record
-INGREDIENT_FIELDS = ["ingredients", "fingerprint", "timestamp"]
+# the fields of an entry that differ between the entries of one record: a re-record that changes the value of one
+# ingredient, such as tilx only, gives it another timestamp and another environment
+INGREDIENT_FIELDS = ["ingredients", "fingerprint", "timestamp", RECORDED_WITH_FIELD]
 
 class FingerprintStoreEntry(dict):
     """
@@ -89,8 +95,12 @@ class FingerprintStoreFile:
         timestamps (bool): True if the file keeps timestamps: an update sets the timestamp of an entry only in such a
             file. A file that is read keeps them if any of its entries has one; the default of an empty file is True
             in the unrolled layout, whose entries had them always, and False in the grouped layout.
+
+        recorded_with (bool): True if the file keeps the environment in which each fingerprint was recorded: an
+            update writes it into such a file, as into the files of a project that turns it on. A file that is read
+            keeps it if any of its entries has one.
     """
-    def __init__(self, path, syntax=None, layout=None, sorted=True, notes=None, trailing_notes=None, timestamps=None):
+    def __init__(self, path, syntax=None, layout=None, sorted=True, notes=None, trailing_notes=None, timestamps=None, recorded_with=False):
         self.path = path
         self.syntax = syntax or get_store_file_syntax(path)
         self.layout = "grouped" if self.syntax == "csv" else layout or ("unrolled" if self.syntax == "json" else "grouped")
@@ -98,9 +108,10 @@ class FingerprintStoreFile:
         self.notes = notes or []
         self.trailing_notes = trailing_notes or []
         self.timestamps = self.layout == "unrolled" if timestamps is None else timestamps
+        self.recorded_with = recorded_with
 
     def __repr__(self):
-        return f"FingerprintStoreFile({self.path!r}, syntax={self.syntax!r}, layout={self.layout!r}, sorted={self.sorted!r}, timestamps={self.timestamps!r})"
+        return f"FingerprintStoreFile({self.path!r}, syntax={self.syntax!r}, layout={self.layout!r}, sorted={self.sorted!r}, timestamps={self.timestamps!r}, recorded_with={self.recorded_with!r})"
 
 def get_store_file_syntax(path, explicit=False):
     """
@@ -192,6 +203,8 @@ def check_entry_fields(entry, syntax="json"):
         fail(f"test_result must be one of {', '.join(TEST_RESULTS)}, not {_describe_value(entry['test_result'], syntax)}")
     if "timestamp" in entry and (isinstance(entry["timestamp"], bool) or not isinstance(entry["timestamp"], (int, float))):
         fail(f"timestamp must be a number, not {_describe_value(entry['timestamp'], syntax)}")
+    if RECORDED_WITH_FIELD in entry and not isinstance(entry[RECORDED_WITH_FIELD], str):
+        fail(f"{RECORDED_WITH_FIELD} must be a string such as 'omnetpp-6.5.0; debug; clang-18.1.3; linux-x86_64-glibc2.39', not {_describe_value(entry[RECORDED_WITH_FIELD], syntax)}")
     for field in LIST_FIELDS:
         if field in entry:
             value = entry[field]
@@ -338,6 +351,14 @@ def _read_grouped_entries(records, store_file):
         timestamps = record.get("timestamps", {})
         if not isinstance(timestamps, dict) or not set(timestamps) <= set(fingerprints):
             raise FingerprintStoreError(f"{path}: {location}: timestamps must be a mapping from some of the ingredients of the fingerprints to numbers, not {timestamps!r}")
+        # one string for all ingredients, or a mapping from some of them to their strings
+        recorded_with = record.get(RECORDED_WITH_FIELD, {})
+        if isinstance(recorded_with, dict):
+            if not set(recorded_with) <= set(fingerprints):
+                raise FingerprintStoreError(f"{path}: {location}: the ingredients {', '.join(map(str, set(recorded_with) - set(fingerprints)))} of {RECORDED_WITH_FIELD} have no fingerprint")
+        elif not isinstance(recorded_with, str):
+            raise FingerprintStoreError(f"{path}: {location}: {RECORDED_WITH_FIELD} must be a string, or a mapping from some of the ingredients of the fingerprints to strings, "
+                                        f"not {_describe_value(recorded_with, store_file.syntax)}")
         for ingredients, fingerprint in fingerprints.items():
             entry = FingerprintStoreEntry(file=store_file, location=location)
             for field in ENTRY_FIELDS:
@@ -354,8 +375,12 @@ def _read_grouped_entries(records, store_file):
                     entry[field] = record[field]
                 else:
                     entry[field] = RECORD_DEFAULTS[field]
+            if isinstance(recorded_with, str):
+                entry[RECORDED_WITH_FIELD] = recorded_with
+            elif ingredients in recorded_with:
+                entry[RECORDED_WITH_FIELD] = recorded_with[ingredients]
             for field, value in record.items():
-                if field not in ENTRY_FIELDS and field not in ["fingerprints", "timestamps"] and not (field in LIST_FIELDS and value == []):
+                if field not in ENTRY_FIELDS and field not in ["fingerprints", "timestamps", RECORDED_WITH_FIELD] and not (field in LIST_FIELDS and value == []):
                     # each entry has its own copy of a list, which an update may change
                     entry[field] = copy.deepcopy(value)
             check_entry_fields(entry, store_file.syntax)
@@ -605,6 +630,8 @@ def parse_fingerprint_store(text, path, syntax=None, get_ini_sim_time_limit=None
     # one converted from a CSV file (decision D5)
     if entries:
         store_file.timestamps = any("timestamp" in entry for entry in entries)
+    # likewise, a file keeps the environments if it had any, whatever the switch of its project
+    store_file.recorded_with = any(RECORDED_WITH_FIELD in entry for entry in entries)
     return store_file, entries
 
 def _get_list_field_value(field, value):
@@ -614,8 +641,9 @@ def _get_list_field_value(field, value):
 def _get_unrolled_items(entries):
     items = []
     for entry in entries:
-        # the ten fields in a fixed order, then the list fields, then the other fields in the order of the entry
-        item = {field: entry[field] for field in ENTRY_FIELDS if field in entry}
+        # the ten fields and the environment in a fixed order, then the list fields, then the other fields in the order
+        # of the entry: a file without environments, such as INET's store, keeps its bytes
+        item = {field: entry[field] for field in ENTRY_FIELDS + [RECORDED_WITH_FIELD] if field in entry}
         item.update((field, _get_list_field_value(field, entry[field])) for field in LIST_FIELDS if entry.get(field))
         item.update((field, value) for field, value in entry.items() if field not in item and field not in LIST_FIELDS)
         items.append(item)
@@ -667,6 +695,13 @@ def _get_record_item(fields, entries):
             item["timestamp"] = timestamps[0][1]
         else:
             item["timestamps"] = _FlowDict(timestamps)
+    recorded_with = [(entry["ingredients"], entry[RECORDED_WITH_FIELD]) for entry in entries if RECORDED_WITH_FIELD in entry]
+    if recorded_with:
+        if len(recorded_with) == len(entries) and all(value == recorded_with[0][1] for _, value in recorded_with):
+            item[RECORDED_WITH_FIELD] = recorded_with[0][1]
+        else:
+            # one ingredient on each line, as the fingerprints: the strings are long
+            item[RECORDED_WITH_FIELD] = dict(recorded_with)
     return item
 
 def format_fingerprint_store(store_file, entries):
@@ -798,7 +833,7 @@ def convert_fingerprint_store(input_paths, output_path, layout=None, drop=[], me
         entries += input_entries
     if merge:
         check_store_entries(entries)
-    unknown = [field for field in drop if field not in ENTRY_FIELDS + LIST_FIELDS and not any(field in entry for entry in entries)]
+    unknown = [field for field in drop if field not in UNROLLED_FIELDS and not any(field in entry for entry in entries)]
     if unknown:
         raise FingerprintStoreError(f"no entry of {', '.join(input_paths)} has the field {', '.join(unknown)} to drop")
     if layout is None:
@@ -815,7 +850,8 @@ def convert_fingerprint_store(input_paths, output_path, layout=None, drop=[], me
     # the output is in the sort order of its layout if every input was sorted, as INET's store, and keeps the order of
     # the entries otherwise, as the rows of Simu5G's CSV files (decision D4)
     output_file = FingerprintStoreFile(output_path, syntax=syntax, layout=layout, sorted=all(input_file.sorted for input_file in input_files),
-                                       notes=notes, trailing_notes=trailing_notes, timestamps=any("timestamp" in entry for entry in entries) if entries else None)
+                                       notes=notes, trailing_notes=trailing_notes, timestamps=any("timestamp" in entry for entry in entries) if entries else None,
+                                       recorded_with=any(RECORDED_WITH_FIELD in entry for entry in entries))
     try:
         text = format_fingerprint_store(output_file, entries)
     except FingerprintStoreError as e:
