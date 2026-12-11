@@ -931,6 +931,59 @@ class RecordedWithTestCase(StoreFileTestCase):
         store.write()
         self.assertIn("    ~tND: 3333-3333\n  recorded_with:\n    tplx: omnetpp-6.4.0", self.read_file("store.yaml"))
 
+    def test_the_converter_stamps_the_entries_without_one(self):
+        self.write_file("store.yaml", format_entries(make_recorded_entries(OLD_ENVIRONMENT), "store.yaml", sorted=False))
+        output_file, entries = formats.convert_fingerprint_store(self.get_path("store.yaml"), self.get_path("stamped.json"), layout="unrolled", recorded_with=NEW_ENVIRONMENT)
+        self.assertEqual([entry["recorded_with"] for entry in formats.read_fingerprint_store(self.get_path("stamped.json"))], [OLD_ENVIRONMENT] + [NEW_ENVIRONMENT] * 4)
+        self.assertTrue(output_file.recorded_with)
+        # a CSV file converted with the stamp: one string for each record
+        self.write_file("simulations.csv", SIMU5G_SIMULATIONS_D2D_CSV_SLICE)
+        formats.convert_fingerprint_store(self.get_path("simulations.csv"), self.get_path("simulations.yaml"), recorded_with=NEW_ENVIRONMENT)
+        text = self.read_file("simulations.yaml")
+        self.assertEqual((text.count(f"  recorded_with: {NEW_ENVIRONMENT}\n"), text.count("- working_directory")), (8, 8))
+
+    def test_the_converter_refuses_a_wrong_stamp(self):
+        self.write_file("store.yaml", MULTIHOP_D2D_YAML)
+        for output, kwargs, pattern in [("stamped.yaml", dict(recorded_with="current"), r"the environment to stamp: 'current' is not an environment string"),
+                                        ("stamped.yaml", dict(recorded_with="omnetpp-6.5.0; debug"), r"the environment to stamp: 'omnetpp-6\.5\.0; debug' is not an environment string"),
+                                        ("stamped.yaml", dict(recorded_with=NEW_ENVIRONMENT, drop=["recorded_with"]), r"recorded_with cannot be both dropped and stamped"),
+                                        ("stamped.csv", dict(recorded_with=NEW_ENVIRONMENT), r"stamped\.csv: a CSV file has no column for recorded_with: convert into a JSON or YAML file to stamp the environment")]:
+            with self.subTest(output=output, kwargs=kwargs):
+                with self.assertRaisesRegex(formats.FingerprintStoreError, pattern):
+                    formats.convert_fingerprint_store(self.get_path("store.yaml"), self.get_path(output), **kwargs)
+                self.assertFalse(os.path.exists(self.get_path(output)))
+
+    def test_the_stamp_of_the_command(self):
+        main = importlib.import_module("opp_repl.main")
+        environment = importlib.import_module("opp_repl.test.fingerprint.environment")
+        self.write_file("store.yaml", MULTIHOP_D2D_YAML)
+        project = object()
+        calls = []
+        def get_fingerprint_environment(simulation_project, mode):
+            calls.append((simulation_project, mode))
+            return NEW_ENVIRONMENT
+        def run(*args):
+            stdout = io.StringIO()
+            with unittest.mock.patch.object(sys, "argv", ["opp_convert_fingerprint_store", self.get_path("store.yaml"), "-o", self.get_path("stamped.yaml"), *args]), \
+                 unittest.mock.patch.object(main, "initialize_logging"), unittest.mock.patch.object(sys, "stdout", stdout), \
+                 unittest.mock.patch.object(main, "find_opp_files", return_value=[]), unittest.mock.patch.object(main, "determine_default_simulation_project", return_value=project), \
+                 unittest.mock.patch.object(environment, "get_fingerprint_environment", get_fingerprint_environment):
+                main.convert_fingerprint_store_main()
+            return stdout.getvalue()
+        self.assertEqual(run("--recorded-with", "current", "-m", "debug"),
+                         f"Wrote {self.get_path('stamped.yaml')}: 4 entries, 1 records, YAML, grouped layout; the entries without an environment were recorded with {NEW_ENVIRONMENT}\n")
+        self.assertEqual(calls, [(project, "debug")])
+        self.assertIn(f"  recorded_with: {NEW_ENVIRONMENT}\n", self.read_file("stamped.yaml"))
+        run("--recorded-with", OLD_ENVIRONMENT)
+        self.assertIn(f"  recorded_with: {OLD_ENVIRONMENT}\n", self.read_file("stamped.yaml"))
+        for args, message in [(["--recorded-with", "current"], "--recorded-with current needs the build mode of the values, for example -m debug"),
+                              (["--recorded-with", OLD_ENVIRONMENT, "-m", "debug"], "-m gives the build mode of --recorded-with current, and a string names its own mode")]:
+            with self.subTest(args=args):
+                with self.assertLogs("opp_repl.main", level="ERROR") as logs, self.assertRaises(SystemExit) as exit:
+                    run(*args)
+                self.assertEqual((exit.exception.code, logs.output), (1, ["ERROR:opp_repl.main:" + message]))
+        self.assertEqual(len(calls), 1)
+
     def test_the_test_map_ignores_it(self):
         # a new environment does not change the expected value, so it selects no test
         select = importlib.import_module("opp_repl.test.test_map.select")

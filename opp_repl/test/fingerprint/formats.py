@@ -23,6 +23,8 @@ import os
 import re
 import shlex
 
+from opp_repl.test.fingerprint.environment import check_environment_string
+
 __sphinx_mock__ = True # ignore this module in documentation
 
 class FingerprintStoreError(Exception):
@@ -789,7 +791,7 @@ def _check_round_trip(store_file, entries, text):
         raise FingerprintStoreError(f"{store_file.path}: a {store_file.syntax.upper()} file of the {store_file.layout} layout would not hold " + "; ".join(messages) +
                                     ": they read back with other values" + _get_drop_hint(differences), fields=list(differences))
 
-def convert_fingerprint_store(input_paths, output_path, layout=None, drop=[], merge=False, get_ini_sim_time_limit=None):
+def convert_fingerprint_store(input_paths, output_path, layout=None, drop=[], merge=False, recorded_with=None, get_ini_sim_time_limit=None):
     """
     Converts fingerprint store files into a store file of another syntax or layout, and returns its
     :py:class:`FingerprintStoreFile` and its entries. No information is lost: if the output cannot hold a field of an
@@ -810,6 +812,11 @@ def convert_fingerprint_store(input_paths, output_path, layout=None, drop=[], me
         merge (bool): several inputs go into one output only with *merge*: their entries follow each other, and two
             entries with the same key stop the conversion.
 
+        recorded_with (string): the environment string to stamp on every entry that has none (see
+            :py:mod:`opp_repl.test.fingerprint.environment`), for example
+            ``omnetpp-6.4.0; inet-4.7.0; debug; clang-18.1.3; linux-x86_64-glibc2.39``. It states that the values pass
+            in that environment: a run of the converted store there confirms it. An entry that has one keeps it.
+
         get_ini_sim_time_limit (function): gives the limit of a CSV row without one, from
             ``get_ini_sim_time_limit(working_directory, ini_file, config)``.
     """
@@ -825,6 +832,16 @@ def convert_fingerprint_store(input_paths, output_path, layout=None, drop=[], me
     syntax = get_store_file_syntax(output_path, explicit=True)
     if syntax == "csv" and layout == "unrolled":
         raise FingerprintStoreError(f"{output_path}: a CSV file has the grouped layout, one row for each run and limit")
+    if recorded_with is not None:
+        if syntax == "csv":
+            raise FingerprintStoreError(f"{output_path}: a CSV file has no column for {RECORDED_WITH_FIELD}: convert into a JSON or YAML file to stamp the environment")
+        if RECORDED_WITH_FIELD in drop:
+            raise FingerprintStoreError(f"{RECORDED_WITH_FIELD} cannot be both dropped and stamped")
+        # a string such as "current", which the command resolves, is not an environment
+        try:
+            check_environment_string(recorded_with)
+        except ValueError as e:
+            raise FingerprintStoreError(f"the environment to stamp: {e}") from e
     input_files = []
     entries = []
     for input_path in input_paths:
@@ -845,6 +862,10 @@ def convert_fingerprint_store(input_paths, output_path, layout=None, drop=[], me
         else:
             raise FingerprintStoreError(f"the input files have different layouts, {' and '.join(layouts)}: give the layout of the output")
     entries = [FingerprintStoreEntry({field: value for field, value in entry.items() if field not in drop}, entry.file, entry.location) for entry in entries]
+    if recorded_with is not None:
+        # every entry gets one now, and no partial mapping appears later, when only some ingredients of a run move
+        for entry in entries:
+            entry.setdefault(RECORDED_WITH_FIELD, recorded_with)
     notes = [] if "notes" in drop else [note for input_file in input_files for note in input_file.notes]
     trailing_notes = [] if "notes" in drop else [note for input_file in input_files for note in input_file.trailing_notes]
     # the output is in the sort order of its layout if every input was sorted, as INET's store, and keeps the order of
