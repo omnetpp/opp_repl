@@ -661,14 +661,17 @@ def read_fingerprint_store_text(text, path):
     return parse_fingerprint_store(text, path)[1] if text else []
 
 def get_fingerprint_store_test_keys(entries, ingredients_list=None):
-    """Returns ``{test key: entry without timestamp}`` of the entries of a fingerprint store; the keys are those of ``tests.json``."""
+    """
+    Returns ``{test key: entry without timestamp and environment}`` of the entries of a fingerprint store; the keys are
+    those of ``tests.json``. Neither changes the expected value: a new timestamp or environment selects no test.
+    """
     result = {}
     for entry in entries:
         if ingredients_list is not None and entry["ingredients"] not in ingredients_list:
             continue
         ini_path = os.path.normpath(os.path.join(entry["working_directory"], entry["ini_file"]))
         key = f"fingerprint:{ini_path}:{entry['config']}:#{entry['run_number']}:{entry['sim_time_limit'] or ''}:{entry['ingredients']}"
-        result[key] = {name: value for name, value in entry.items() if name != "timestamp"}
+        result[key] = {name: value for name, value in entry.items() if name not in ["timestamp", "recorded_with"]}
     return result
 
 def _read_opp_fields(text):

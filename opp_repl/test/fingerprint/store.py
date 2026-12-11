@@ -137,9 +137,9 @@ class FingerprintStore:
         record_indices = [index for index in run_indices if entries[index]["sim_time_limit"] == sim_time_limit]
         if record_indices:
             # another ingredient of a stored run and limit: it is in the same file and has the same tags, arguments and
-            # notes, so that it joins the record of the others
+            # notes, so that it joins the record of the others; the environment of the other's value is not its own
             sibling = entries[record_indices[-1]]
-            copied_fields = [field for field in sibling if field not in ENTRY_FIELDS]
+            copied_fields = [field for field in sibling if field not in ENTRY_FIELDS + INGREDIENT_FIELDS]
         elif run_indices:
             # another limit of a stored run: it runs with the same arguments, and has the same tags
             sibling = entries[run_indices[-1]]
