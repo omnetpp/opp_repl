@@ -417,33 +417,74 @@ def copy_simulation_task(simulation_task, **kwargs):
                                     sim_time_limit=simulation_task.sim_time_limit, cpu_time_limit=simulation_task.cpu_time_limit,
                                     user_interface=simulation_task.user_interface), **kwargs})
 
-def get_stored_simulation_tasks(multiple_simulation_tasks, correct_fingerprint_store):
+def get_stored_simulation_tasks(correct_fingerprint_store, simulation_project=None, simulation_configs=None, mode=None, debug=None, run_number=None, run_number_filter=None, exclude_run_number_filter=None,
+                                sim_time_limit=None, cpu_time_limit=None, expected_num_tasks=None, concurrent=True, simulation_task_class=SimulationTask, multiple_simulation_tasks_class=MultipleSimulationTasks, **kwargs):
     """
-    Returns the simulation tasks of the runs that have a stored fingerprint: the tasks of multiple_simulation_tasks
-    whose ``(working_directory, ini_file, config, run_number)`` is in the store, and one task for each stored
-    iteration-variable run filter of a config in multiple_simulation_tasks.
+    Returns the simulation tasks of the runs that the fingerprint store holds: one task for each
+    ``(working_directory, ini_file, config, run_number)`` of its entries, iteration-variable run filters too, in the
+    order of these keys. The simulation configs of the project are not collected: the store names the runs, so a run
+    of the store is never left out because the collection does not find its config. A run whose config is gone, or
+    whose ini file cannot be read, reports ERROR when it runs.
+
+    A simulation config made from a key only names the run: it is not abstract, not an emulation, has no
+    ``sim_time_limit`` (the store gives the limit of each test and update) and its user interface is ``Cmdenv``.
+
+    Parameters:
+        correct_fingerprint_store (:py:class:`FingerprintStore`):
+            The store whose runs are returned.
+
+        simulation_configs (List of :py:class:`SimulationConfig <opp_repl.simulation.config.SimulationConfig>` or None):
+            If given, only the stored runs of these configs.
+
+        run_number (int, string or None):
+            Only the stored runs with this run number or iteration-variable run filter.
+
+        run_number_filter (string or None):
+            Only the stored runs whose run number, or iteration-variable run filter, this regular expression matches
+            completely.
+
+        exclude_run_number_filter (string or None):
+            Not the stored runs whose run number this regular expression matches completely.
+
+        kwargs (dict):
+            The filters of :py:meth:`SimulationConfig.matches_filter
+            <opp_repl.simulation.config.SimulationConfig.matches_filter>` select the configs, and the other parameters
+            are those of :py:func:`get_simulation_tasks <opp_repl.simulation.task.get_simulation_tasks>`.
     """
-    stored_keys = {(entry["working_directory"], entry["ini_file"], entry["config"], entry["run_number"])
-                   for entry in correct_fingerprint_store.get_entries()}
-    simulation_tasks = [simulation_task for simulation_task in multiple_simulation_tasks.tasks
-                        if (simulation_task.simulation_config.working_directory, simulation_task.simulation_config.ini_file,
-                            simulation_task.simulation_config.config, simulation_task.run_number) in stored_keys]
-    # Iteration-variable run filters (string run_number, e.g. "$datarate==... &&
-    # $repetition==0" parameter studies) are not enumerated by get_simulation_tasks
-    # (which only produces integer runs), so build a task for each straight from
-    # the store: clone an enumerated task of the same config and pass the filter
-    # through as the run spec (SimulationTask emits it as opp_run -r '<filter>').
-    template_by_config = {}
-    for simulation_task in multiple_simulation_tasks.tasks:
-        simulation_config = simulation_task.simulation_config
-        template_by_config.setdefault((simulation_config.working_directory, simulation_config.ini_file, simulation_config.config), simulation_task)
-    # sorted, because the order of a set changes between processes, and a split of
-    # the task list must give the same slices in each process
-    for working_directory, ini_file, config, run in sorted((key for key in stored_keys if isinstance(key[3], str))):
-        template = template_by_config.get((working_directory, ini_file, config))
-        if template is not None:
-            simulation_tasks.append(copy_simulation_task(template, run_number=run, sim_time_limit=None))
-    return simulation_tasks
+    if debug is None:
+        debug = True if kwargs.get("break_at_event_number") or kwargs.get("break_at_matching_event") else False
+    if mode is None:
+        mode = "debug" if debug else "release"
+    if simulation_project is None:
+        simulation_project = get_default_simulation_project()
+    selected_config_keys = None if simulation_configs is None else {simulation_config.get_key() for simulation_config in simulation_configs}
+    stored_runs = {(entry["working_directory"], entry["ini_file"], entry["config"], entry["run_number"]) for entry in correct_fingerprint_store.get_entries()}
+    # sorted, because the order of a set changes between processes, and a split of the task list must give the same
+    # slices in each process; the integer runs of a config come before its iteration-variable run filters
+    def get_sort_key(stored_run):
+        working_directory, ini_file, config, stored_run_number = stored_run
+        return (working_directory, ini_file, config, isinstance(stored_run_number, str), stored_run_number)
+    simulation_config_by_key = {}
+    simulation_tasks = []
+    for working_directory, ini_file, config, stored_run_number in sorted(stored_runs, key=get_sort_key):
+        key = (working_directory, ini_file, config)
+        if selected_config_keys is not None and key not in selected_config_keys:
+            continue
+        if run_number is not None and stored_run_number != run_number:
+            continue
+        if not matches_filter(str(stored_run_number), run_number_filter, exclude_run_number_filter, True):
+            continue
+        if key not in simulation_config_by_key:
+            simulation_config_by_key[key] = SimulationConfig(simulation_project, working_directory, ini_file=ini_file, config=config)
+        simulation_config = simulation_config_by_key[key]
+        if simulation_config.matches_filter(**kwargs):
+            # the task of get_simulation_tasks for this run, whose config has no sim_time_limit
+            task_sim_time_limit = sim_time_limit(simulation_config, stored_run_number) if callable(sim_time_limit) else sim_time_limit
+            simulation_tasks.append(simulation_task_class(simulation_config=simulation_config, run_number=stored_run_number, mode=mode, debug=debug,
+                                                          sim_time_limit=task_sim_time_limit, cpu_time_limit=cpu_time_limit, **kwargs))
+    if expected_num_tasks is not None and len(simulation_tasks) != expected_num_tasks:
+        raise Exception("Number of found and expected simulation tasks mismatch")
+    return multiple_simulation_tasks_class(tasks=simulation_tasks, simulation_project=simulation_project, mode=mode, concurrent=concurrent, **kwargs)
 
 def get_fingerprint_test_group_tags(fingerprint_test_group):
     """Returns the tags of a group of fingerprint tests: the tags of the stored entries of its ingredients."""
@@ -470,12 +511,14 @@ def get_fingerprint_test_tasks(stored_only=False, tag_filter=None, exclude_tag_f
             Not the runs whose tags match this regular expression.
 
         stored_only (bool):
-            When True, restrict discovery to the ``(working_directory, ini_file,
-            config, run_number)`` pairs that actually have a stored fingerprint.
-            Without it, every ini run (``0..num_runs-1``) of every fingerprint
-            config is enumerated and then SKIPped when the store has no entry —
-            for INET that is ~93000 tasks of which only ~1500 are real. Projects
-            declare this in their ``.opp`` ``test_parameters["fingerprint"]``.
+            When True, test the runs that the store holds, and only them (see
+            :py:func:`get_stored_simulation_tasks`): the simulation configs of the
+            project are not collected, so a stored run whose config is gone, is
+            abstract, is an emulation or belongs to a disabled feature still runs,
+            and reports its result. When False, every run (``0..num_runs-1``) of
+            every collected config is tested, and the runs without a stored value
+            are SKIPped. Projects declare this in their ``.opp``
+            ``test_parameters["fingerprint"]``.
 
         kwargs (dict):
             The filter criteria parameters are inherited from the :py:meth:`get_simulation_tasks <opp_repl.simulation.task.get_simulation_tasks>` method.
@@ -486,12 +529,11 @@ def get_fingerprint_test_tasks(stored_only=False, tag_filter=None, exclude_tag_f
     """
     kwargs.setdefault("mode", "debug")
     def get_tasks(**kwargs):
-        multiple_simulation_tasks = get_simulation_tasks(**kwargs)
+        kwargs["simulation_project"] = kwargs.get("simulation_project") or get_default_simulation_project()
+        correct_fingerprint_store = get_correct_fingerprint_store(kwargs.get("baseline_simulation_project") or kwargs["simulation_project"])
+        # the runs of the store, or the runs of the configs that the collection finds
+        multiple_simulation_tasks = get_stored_simulation_tasks(correct_fingerprint_store, **kwargs) if stored_only else get_simulation_tasks(**kwargs)
         simulation_tasks = multiple_simulation_tasks.tasks
-        baseline_project = kwargs.get("baseline_simulation_project") or multiple_simulation_tasks.simulation_project
-        correct_fingerprint_store = get_correct_fingerprint_store(baseline_project)
-        if stored_only:
-            simulation_tasks = get_stored_simulation_tasks(multiple_simulation_tasks, correct_fingerprint_store)
         # the environment of this run explains a FAIL whose value was recorded in another one: computed once, and only
         # for a store that holds the environments of its values
         if kwargs.get("fingerprint_environment") is None and any(RECORDED_WITH_FIELD in entry for entry in correct_fingerprint_store.get_entries()):
@@ -818,8 +860,10 @@ def get_update_correct_fingerprint_tasks(ingredients_list=None, sim_time_limit=N
 
         stored_only (bool):
             When True, record only what the store holds: each stored run (iteration-variable run filters too) at
-            each of its stored limits, for the ingredients that the store holds at that limit. When False, record
-            every ingredient for every selected run, and insert the values that the store does not hold yet.
+            each of its stored limits, for the ingredients that the store holds at that limit. The runs come from
+            the store, without collecting the simulation configs (see :py:func:`get_stored_simulation_tasks`). When
+            False, record every ingredient for every run of the collected configs, and insert the values that the
+            store does not hold yet.
 
         tag_filter (string or None):
             Only the runs whose tags in the store match this regular expression (see :py:func:`get_fingerprint_test_tasks`).
@@ -837,9 +881,11 @@ def get_update_correct_fingerprint_tasks(ingredients_list=None, sim_time_limit=N
     kwargs.setdefault("mode", "debug")
     if ingredients_list is None:
         ingredients_list = all_fingerprint_ingredients
-    multiple_simulation_tasks = get_simulation_tasks(**kwargs)
-    correct_fingerprint_store = get_correct_fingerprint_store(multiple_simulation_tasks.simulation_project)
-    simulation_tasks = get_stored_simulation_tasks(multiple_simulation_tasks, correct_fingerprint_store) if stored_only else multiple_simulation_tasks.tasks
+    kwargs["simulation_project"] = kwargs.get("simulation_project") or get_default_simulation_project()
+    correct_fingerprint_store = get_correct_fingerprint_store(kwargs["simulation_project"])
+    # the runs of the store, or the runs of the configs that the collection finds
+    multiple_simulation_tasks = get_stored_simulation_tasks(correct_fingerprint_store, **kwargs) if stored_only else get_simulation_tasks(**kwargs)
+    simulation_tasks = multiple_simulation_tasks.tasks
     fingerprint_update_tasks = []
     for simulation_task in simulation_tasks:
         simulation_config = simulation_task.simulation_config

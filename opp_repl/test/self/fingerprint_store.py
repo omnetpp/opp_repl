@@ -655,6 +655,9 @@ class AppendArgsCheckTestCase(StoreFileTestCase):
         self.write_file("store.json", json.dumps([make_entry(append_args=["--warmup-period=0s"]), make_entry("~tNl", sim_time_limit="20s")]))
         self.assertEqual(len(self.make_store("store.json").get_entries()), 2)
 
+# three of the runs of SIMU5G_SIMULATIONS_D2D_CSV_SLICE, in the order of their keys
+THREE_D2D_RUNS = dict(config_filter="MultihopD2D|D2DMulticast-1to2|MultiCell-CBR-DL", full_match=True)
+
 class RunnerTestCase(StoreFileTestCase):
     """The fingerprint tests and updates use the arguments and the tags of the store (section 4.10 of the plan)."""
     def setUp(self):
@@ -662,14 +665,15 @@ class RunnerTestCase(StoreFileTestCase):
         store_file, entries = parse_csv(SIMU5G_SIMULATIONS_D2D_CSV_SLICE)
         self.write_file("simulations_d2d.yaml", convert(store_file, entries, "simulations_d2d.yaml"))
         self.project = SimulationProject(name="fingerprint_store_test", root_folder=self.folder.name, test_parameters={"fingerprint": {"store": ["simulations_d2d.yaml"]}})
-        # the configs are set here, thus the tests need no simulation project on the disk
+        # the stored runs come from the store; the configs are set here for the runs without stored_only, thus the
+        # tests need no simulation project on the disk
         self.project.simulation_configs = [SimulationConfig(self.project, working_directory, "omnetpp.ini", config, num_runs=2)
                                            for working_directory, config in [("simulations/lte/d2d_multihop", "MultihopD2D"), ("simulations/lte/d2d_multicast", "D2DMulticast-1to2"),
                                                                              ("simulations/nr/test_numerology", "MultiCell-CBR-DL")]]
         self.project._simulation_configs_freshness_key = self.project._compute_simulation_configs_freshness_key()
 
     def get_test_groups(self, **kwargs):
-        return fingerprint_task.get_fingerprint_test_tasks(simulation_project=self.project, stored_only=True, ingredients_list=["tplx", "tilx", "~tNl", "sz"], build=False, **kwargs).tasks
+        return fingerprint_task.get_fingerprint_test_tasks(simulation_project=self.project, stored_only=True, ingredients_list=["tplx", "tilx", "~tNl", "sz"], build=False, **THREE_D2D_RUNS, **kwargs).tasks
 
     def get_configs(self, tasks):
         # a test group runs the simulation of its tests, an update task its own
@@ -677,8 +681,8 @@ class RunnerTestCase(StoreFileTestCase):
 
     def test_a_test_has_the_arguments_and_the_tags_of_its_run(self):
         groups = self.get_test_groups()
-        self.assertEqual(self.get_configs(groups), ["MultihopD2D", "D2DMulticast-1to2", "MultiCell-CBR-DL"])
-        multihop_group, multicast_group, numerology_group = groups
+        self.assertEqual(self.get_configs(groups), ["D2DMulticast-1to2", "MultihopD2D", "MultiCell-CBR-DL"])
+        multicast_group, multihop_group, numerology_group = groups
         self.assertEqual([(task.ingredients, task.run_append_args, task.tags) for task in multihop_group.tasks],
                          [(ingredients, ["--warmup-period=0s"], ["radio"]) for ingredients in ["tplx", "tilx", "~tNl", "sz"]])
         self.assertEqual((multicast_group.tasks[0].run_append_args, numerology_group.tasks[0].simulation_task.run_number), ([], 1))
@@ -692,13 +696,13 @@ class RunnerTestCase(StoreFileTestCase):
 
     def test_the_tag_filters(self):
         self.assertEqual(self.get_configs(self.get_test_groups(tag_filter="interference")), ["MultiCell-CBR-DL"])
-        self.assertEqual(self.get_configs(self.get_test_groups(tag_filter="^radio$")), ["MultihopD2D", "D2DMulticast-1to2"])
-        self.assertEqual(self.get_configs(self.get_test_groups(exclude_tag_filter="multicarrier")), ["MultihopD2D", "D2DMulticast-1to2"])
+        self.assertEqual(self.get_configs(self.get_test_groups(tag_filter="^radio$")), ["D2DMulticast-1to2", "MultihopD2D"])
+        self.assertEqual(self.get_configs(self.get_test_groups(exclude_tag_filter="multicarrier")), ["D2DMulticast-1to2", "MultihopD2D"])
         self.assertEqual(fingerprint_task.matches_tag_filter([], "radio"), False)
         self.assertEqual(fingerprint_task.matches_tag_filter([], None, "radio"), True)
 
     def test_the_simulation_of_a_test_gets_the_arguments_of_its_run(self):
-        multihop_group = self.get_test_groups()[0]
+        multihop_group = self.get_test_groups()[1]
         calls = []
         def run(**kwargs):
             calls.append(kwargs)
@@ -717,22 +721,85 @@ class RunnerTestCase(StoreFileTestCase):
 
     def test_an_update_runs_with_the_arguments_of_its_run(self):
         update_tasks = fingerprint_task.get_update_correct_fingerprint_tasks(simulation_project=self.project, stored_only=True, ingredients_list=["tplx", "tilx", "~tNl", "sz"],
-                                                                             build=False, tag_filter="radio", exclude_tag_filter="interference").tasks
+                                                                             build=False, tag_filter="radio", exclude_tag_filter="interference", **THREE_D2D_RUNS).tasks
         self.assertEqual([(self.get_configs([task]), task.ingredients_list, task.run_append_args) for task in update_tasks],
-                         [(["MultihopD2D"], ["tplx", "tilx", "~tNl", "sz"], ["--warmup-period=0s"]), (["D2DMulticast-1to2"], ["tplx", "tilx", "~tNl", "sz"], [])])
+                         [(["D2DMulticast-1to2"], ["tplx", "tilx", "~tNl", "sz"], []), (["MultihopD2D"], ["tplx", "tilx", "~tNl", "sz"], ["--warmup-period=0s"])])
         calls = []
         def run_protected(**kwargs):
             calls.append(kwargs)
             return SimulationTaskResult(subprocess_result=types.SimpleNamespace(returncode=0, stderr="",
                                         stdout="Fingerprint mismatch! calculated: 9f17-605d/tplx, 38a7-1d23/tilx, 79d7-72ec/~tNl, b0ab-80ed/sz expected\n"))
-        update_tasks[0].simulation_task.run_protected = run_protected
-        result = update_tasks[0].run_protected(output_stream=io.StringIO(), append_args=["--from-the-command-line"])
+        update_tasks[1].simulation_task.run_protected = run_protected
+        result = update_tasks[1].run_protected(output_stream=io.StringIO(), append_args=["--from-the-command-line"])
         self.assertEqual(calls[0]["append_args"][-2:], ["--warmup-period=0s", "--from-the-command-line"])
         self.assertEqual(result.result, "KEEP")
         # a run that the store does not hold has no arguments, and no tags for a tag filter
         update_tasks = fingerprint_task.get_update_correct_fingerprint_tasks(simulation_project=self.project, ingredients_list=["tplx"], build=False, run_number=1).tasks
         self.assertEqual([(self.get_configs([task]), task.run_append_args) for task in update_tasks],
                          [(["MultihopD2D"], []), (["D2DMulticast-1to2"], []), (["MultiCell-CBR-DL"], [])])
+
+ITERATION_RUN = "$x==2 && $repetition==0"
+
+class StoredRunsTestCase(StoreFileTestCase):
+    """
+    With stored_only, the fingerprint tests and updates take their runs from the store: the simulation configs of the
+    project are not collected, so a stored run is never left out.
+    """
+    def setUp(self):
+        super().setUp()
+        # the entries of a run with two ingredients are one run; the folder holds no ini file at all
+        self.write_file("store.json", json.dumps([make_entry(working_directory="examples/b", run_number=1), make_entry(working_directory="examples/b", run_number=ITERATION_RUN),
+                                                  make_entry(working_directory="examples/b"), make_entry("~tNl", working_directory="examples/b"),
+                                                  make_entry(working_directory="examples/a", config="Ext"), make_entry(working_directory="examples/a", sim_time_limit="20s")]))
+        self.project = SimulationProject(name="fingerprint_store_test", root_folder=self.folder.name, test_parameters={"fingerprint": {"store": ["store.json"]}})
+        def get_simulation_configs(**kwargs):
+            raise AssertionError("the simulation configs were collected")
+        self.project.get_simulation_configs = get_simulation_configs
+
+    def get_test_groups(self, **kwargs):
+        return fingerprint_task.get_fingerprint_test_tasks(simulation_project=self.project, stored_only=True, ingredients_list=["tplx", "~tNl"], build=False, concurrent=False, **kwargs).tasks
+
+    def get_runs(self, tasks):
+        # a test group runs the simulation of its tests, an update task its own
+        return [(simulation_task.simulation_config.working_directory, simulation_task.simulation_config.config, simulation_task.run_number)
+                for simulation_task in ((task.tasks[0] if hasattr(task, "tasks") else task).simulation_task for task in tasks)]
+
+    def test_the_tests_are_the_runs_of_the_store_in_the_order_of_their_keys(self):
+        groups = self.get_test_groups()
+        self.assertEqual(self.get_runs(groups), [("examples/a", "Ext", 0), ("examples/a", "General", 0), ("examples/b", "General", 0), ("examples/b", "General", 1), ("examples/b", "General", ITERATION_RUN)])
+        self.assertEqual([[task.ingredients for task in group.tasks] for group in groups], [["tplx"], ["tplx"], ["tplx", "~tNl"], ["tplx"], ["tplx"]])
+        # the limit of a test comes from the store; the config only names the run
+        self.assertEqual([group.tasks[0].simulation_task.sim_time_limit for group in groups], ["10s", "20s", "10s", "10s", "10s"])
+        simulation_config = groups[0].tasks[0].simulation_task.simulation_config
+        self.assertEqual((simulation_config.ini_file, simulation_config.sim_time_limit, simulation_config.abstract, simulation_config.emulation, simulation_config.user_interface),
+                         ("omnetpp.ini", None, False, False, "Cmdenv"))
+
+    def test_an_update_records_the_runs_of_the_store(self):
+        update_tasks = fingerprint_task.get_update_correct_fingerprint_tasks(simulation_project=self.project, stored_only=True, ingredients_list=["tplx", "~tNl"], build=False, concurrent=False).tasks
+        self.assertEqual(self.get_runs(update_tasks), [("examples/a", "Ext", 0), ("examples/a", "General", 0), ("examples/b", "General", 0), ("examples/b", "General", 1), ("examples/b", "General", ITERATION_RUN)])
+        self.assertEqual([(task.ingredients_list, task.simulation_task.sim_time_limit) for task in update_tasks], [(["tplx"], "10s"), (["tplx"], "20s"), (["tplx", "~tNl"], "10s"), (["tplx"], "10s"), (["tplx"], "10s")])
+
+    def test_the_filters_select_stored_runs(self):
+        self.assertEqual(self.get_runs(self.get_test_groups(working_directory_filter="examples/b")), [("examples/b", "General", 0), ("examples/b", "General", 1), ("examples/b", "General", ITERATION_RUN)])
+        self.assertEqual(self.get_runs(self.get_test_groups(config_filter="Ext")), [("examples/a", "Ext", 0)])
+        self.assertEqual(self.get_runs(self.get_test_groups(exclude_filter="Ext")), [("examples/a", "General", 0), ("examples/b", "General", 0), ("examples/b", "General", 1), ("examples/b", "General", ITERATION_RUN)])
+        self.assertEqual(self.get_runs(self.get_test_groups(run_number=1)), [("examples/b", "General", 1)])
+        self.assertEqual(self.get_runs(self.get_test_groups(run_number=ITERATION_RUN)), [("examples/b", "General", ITERATION_RUN)])
+        # a run number filter matches the whole run number, or the whole iteration-variable run filter
+        self.assertEqual(self.get_runs(self.get_test_groups(run_number_filter="1")), [("examples/b", "General", 1)])
+        self.assertEqual(self.get_runs(self.get_test_groups(run_number_filter=r"\$x==2.*")), [("examples/b", "General", ITERATION_RUN)])
+        self.assertEqual(self.get_runs(self.get_test_groups(exclude_run_number_filter="0|1")), [("examples/b", "General", ITERATION_RUN)])
+        # the explicit configs of a caller select their stored runs
+        self.assertEqual(self.get_runs(self.get_test_groups(simulation_configs=[SimulationConfig(self.project, "examples/a", "omnetpp.ini", "Ext")])), [("examples/a", "Ext", 0)])
+        with self.assertRaisesRegex(Exception, "Number of found and expected simulation tasks mismatch"):
+            self.get_test_groups(expected_num_tasks=4)
+
+    def test_a_run_that_cannot_start_reports_error(self):
+        tasks = fingerprint_task.get_fingerprint_test_tasks(simulation_project=self.project, stored_only=True, ingredients_list=["tplx", "~tNl"], build=False, concurrent=False)
+        for group in tasks.tasks:
+            group.tasks[0].simulation_task.run_protected = lambda **kwargs: (_ for _ in ()).throw(FileNotFoundError(2, "No such file or directory"))
+        results = list(fingerprint_task.get_fingerprint_test_results(tasks.run(output_stream=io.StringIO())))
+        self.assertEqual([(result.task.ingredients, result.result) for result in results], [("tplx", "ERROR"), ("tplx", "ERROR"), ("tplx", "ERROR"), ("~tNl", "ERROR"), ("tplx", "ERROR"), ("tplx", "ERROR")])
 
 class ConverterTestCase(StoreFileTestCase):
     """The converter of store files, opp_convert_fingerprint_store, and read_fingerprint_store()."""
@@ -1073,18 +1140,13 @@ class UpdateTheEnvironmentTestCase(StoreFileTestCase):
             if entry["config"] == "D2DMulticast-1to2":
                 entry["test_result"] = "ERROR"
         self.write_file("simulations_d2d.yaml", convert(store_file, entries, "simulations_d2d.yaml"))
-        project = SimulationProject(name="fingerprint_store_test", root_folder=self.folder.name,
-                                    test_parameters={"fingerprint": {"store": ["simulations_d2d.yaml"], "recorded_with": recorded_with}})
-        project.simulation_configs = [SimulationConfig(project, working_directory, "omnetpp.ini", config, num_runs=2)
-                                      for working_directory, config in [("simulations/lte/d2d_multihop", "MultihopD2D"), ("simulations/lte/d2d_multicast", "D2DMulticast-1to2"),
-                                                                        ("simulations/nr/test_numerology", "MultiCell-CBR-DL")]]
-        project._simulation_configs_freshness_key = project._compute_simulation_configs_freshness_key()
-        return project
+        return SimulationProject(name="fingerprint_store_test", root_folder=self.folder.name,
+                                 test_parameters={"fingerprint": {"store": ["simulations_d2d.yaml"], "recorded_with": recorded_with}})
 
     def update(self, recorded_with):
         """Runs the update of the three runs, in which the tilx of MultihopD2D changes; returns the calls of get_fingerprint_environment()."""
         project = self.make_project(recorded_with)
-        update_tasks = fingerprint_task.get_update_correct_fingerprint_tasks(simulation_project=project, stored_only=True, ingredients_list=["tplx", "tilx", "~tNl", "sz"], build=False, concurrent=False)
+        update_tasks = fingerprint_task.get_update_correct_fingerprint_tasks(simulation_project=project, stored_only=True, ingredients_list=["tplx", "tilx", "~tNl", "sz"], build=False, concurrent=False, **THREE_D2D_RUNS)
         for task in update_tasks.tasks:
             values = [("1234-5678" if (task.simulation_task.simulation_config.config, ingredients) == ("MultihopD2D", "tilx") else task.get_stored_fingerprint_entry(ingredients)["fingerprint"]) + "/" + ingredients
                       for ingredients in task.ingredients_list]
@@ -1127,10 +1189,7 @@ class TestTheEnvironmentTestCase(StoreFileTestCase):
             if entry["config"] == "MultihopD2D" and recorded_with is not None:
                 entry["recorded_with"] = recorded_with
         self.write_file("simulations_d2d.yaml", convert(store_file, entries, "simulations_d2d.yaml"))
-        project = SimulationProject(name="fingerprint_store_test", root_folder=self.folder.name, test_parameters={"fingerprint": {"store": ["simulations_d2d.yaml"]}})
-        project.simulation_configs = [SimulationConfig(project, "simulations/lte/d2d_multihop", "omnetpp.ini", "MultihopD2D", num_runs=1)]
-        project._simulation_configs_freshness_key = project._compute_simulation_configs_freshness_key()
-        return project
+        return SimulationProject(name="fingerprint_store_test", root_folder=self.folder.name, test_parameters={"fingerprint": {"store": ["simulations_d2d.yaml"]}})
 
     def run_tests(self, recorded_with):
         """Runs the tests of MultihopD2D, whose tplx and sz values changed; returns the results, the summary line and the calls of get_fingerprint_environment()."""
@@ -1140,7 +1199,8 @@ class TestTheEnvironmentTestCase(StoreFileTestCase):
             calls.append((simulation_project, mode))
             return NEW_ENVIRONMENT
         with unittest.mock.patch.object(fingerprint_task, "get_fingerprint_environment", get_fingerprint_environment):
-            tasks = fingerprint_task.get_fingerprint_test_tasks(simulation_project=project, stored_only=True, ingredients_list=["tplx", "tilx", "~tNl", "sz"], build=False, concurrent=False)
+            tasks = fingerprint_task.get_fingerprint_test_tasks(simulation_project=project, stored_only=True, ingredients_list=["tplx", "tilx", "~tNl", "sz"], build=False, concurrent=False,
+                                                                config_filter="MultihopD2D", full_match=True)
         stdout = "Fingerprint mismatch! calculated: 1111-1111/tplx, 38a7-1d23/tilx, 79d7-72ec/~tNl, 2222-2222/sz expected\n"
         tasks.tasks[0].tasks[0].simulation_task.run = lambda **kwargs: SimulationTaskResult(subprocess_result=types.SimpleNamespace(returncode=0, stderr="", stdout=stdout))
         output = io.StringIO()

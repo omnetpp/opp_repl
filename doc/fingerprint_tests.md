@@ -66,6 +66,33 @@ Example output:
 Multiple fingerprint test results: PASS, summary: 42 PASS in 0:00:01.129969
 ```
 
+#### Which runs are tested
+
+With `stored_only=True`, the default of most projects, the test runs the runs
+that the store holds, and only them.  The runs come from the keys of the
+store entries: working directory, ini file, config and run number, or an
+iteration-variable run filter such as `$x==2 && $repetition==0`.  The
+simulation configs of the project are not collected, so no ini file is read
+and no run is counted before the tests start.  Each run is tested at the
+`sim_time_limit` of its store entry.
+
+A stored run is therefore never left out of the test.  A run that cannot run
+any more reports `ERROR`: its config was removed or renamed, its ini file or
+working directory is gone, or its feature is disabled.  The config of a stored
+run is not checked either: a stored run of an abstract config, an emulation
+config or a config with another user interface runs as well, with Cmdenv.
+Such a run belongs out of the store.
+
+The filters select among the stored runs: `filter`, `working_directory_filter`,
+`ini_file_filter`, `config_filter` and their `exclude_` forms select by the key,
+`run_number` and `run_number_filter` by the run number or the
+iteration-variable run filter, which `run_number_filter` must match completely.
+
+With `stored_only=False`, the test collects the simulation configs of the
+project, without the abstract and the emulation configs and those of disabled
+features, and tests every run of them.  A run without a stored value is
+`SKIP`ped.
+
 PASS means the calculated fingerprint matches the stored value.
 
 ### Re-running and filtering
@@ -154,12 +181,15 @@ Which runs and limits an update records depends on `stored_only`:
 
 - `stored_only=True` records only what the store holds: each stored run,
   iteration-variable run filters too, at each of its stored limits, for the
-  ingredients that the store holds at that limit.  This is the normal
-  update after an intentional change.
-- `stored_only=False` records every ingredient for every selected run: at
-  the stored limits of the run, or else at `sim_time_limit` or the limit of
-  the INI file.  It inserts the values that the store does not hold yet, so
-  use it with a filter to add a new config.
+  ingredients that the store holds at that limit.  As in the test, the runs
+  come from the store, without collecting the simulation configs (see
+  [Which runs are tested](#which-runs-are-tested)).  A run that cannot run
+  any more gives `ERROR`, and its entries stay as they are.  This is the
+  normal update after an intentional change.
+- `stored_only=False` records every ingredient for every run of the
+  collected configs: at the stored limits of the run, or else at
+  `sim_time_limit` or the limit of the INI file.  It inserts the values that
+  the store does not hold yet, so use it with a filter to add a new config.
 
 If all stored entries of a run and limit expect `ERROR`, an `ERROR` result
 is expected.  If such a simulation now finishes, its entries get the new
@@ -594,8 +624,10 @@ Both commands also take these options:
 
 - `--ingredients INGREDIENTS` — use these ingredients instead of the
   project's; give the option once for each ingredient string.
-- `--stored-only` and `--no-stored-only` — use only the runs with a stored
-  fingerprint, or every selected run (see the update result above).
+- `--stored-only` and `--no-stored-only` — use the runs of the store, without
+  collecting the simulation configs, or every run of the collected configs
+  (see [Which runs are tested](#which-runs-are-tested) and the update result
+  above).
 - `--tag-filter REGEX` and `--exclude-tag-filter REGEX` — select runs by
   their tags in the store (see above).
 - `--store FILE` — use this store file instead of the store of the project;
