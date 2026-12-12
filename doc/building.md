@@ -233,8 +233,17 @@ opp_env-managed environment and the binary is invoked the same way. The same
 
 ## Config discovery and mode
 
-`SimulationProject.get_simulation_configs` discovers configs by invoking
-`opp_run … -q numruns`. It uses the **same mode as the caller**: when
+`SimulationProject.get_simulation_configs` discovers configs by reading the
+ini files. An ini file with `include`, `repeat` or `${...}` needs a count
+of the runs of its configs: one `opp_run -s -f <ini file> -a` counts them
+for all configs of the file. It loads no library of the project, except
+for an ini file with `configuration-class`, whose class is in them. If the
+call fails, for example because one config of the file extends a config
+that does not exist, each config is counted on its own with
+`opp_run … -c <config> -q numruns`, and only the configs that cannot be
+counted are left out, with a warning.
+
+Discovery uses the **same mode as the caller**: when
 invoked from `run_simulations(mode="debug")` or `run_smoke_tests(...)`,
 discovery runs against the debug build. Called bare
 (`inet_project.get_simulation_configs()`), the default is `"release"`.

@@ -920,25 +920,42 @@ class SimulationProject:
         return opp_repl.simulation.build.clean_project(simulation_project=self, mode=mode, build_engine=build_engine, **kwargs)
 
     def get_num_runs_in_config(self, ini_path, config, mode="release"):
+        """
+        Returns the number of runs of a config of an ini file, or None, after a warning, if it cannot be determined
+        (see :py:meth:`get_num_runs_in_configs`).
+        """
+        return self.get_num_runs_in_configs(ini_path, [config], mode=mode)[config]
+
+    def get_num_runs_in_configs(self, ini_path, configs, mode="release"):
+        """
+        Returns the number of runs of each of the configs of an ini file, as a dict ``{config: num_runs}``; a number
+        is None, after a warning, if it cannot be determined.
+
+        A file without ``include``, ``repeat`` and ``${...}`` has one run in each config. Otherwise one ``opp_run -a``
+        counts the runs of all configs of the file, without the libraries of the project, unless the file has a
+        ``configuration-class``, which is in them. If that call fails, for example because one config of the file
+        extends a config that does not exist, each config is counted on its own with ``-q numruns``, so that only the
+        configs that cannot be counted are left out.
+        """
         num_runs_fast_regex = re.compile(r"(?m).*^\s*(include\s+.*\.ini|repeat\s*=\s*[0-9]+|.*\$\{.*\})")
         inifile_text = read_file(ini_path)
         if not num_runs_fast_regex.search(inifile_text):
-            return 1
+            return {config: 1 for config in configs}
         working_directory = os.path.dirname(ini_path)
         ini_file = os.path.basename(ini_path)
         configuration_class_regex = re.compile(r"\s*configuration-class\s*=\s*(\w+)")
         try:
+            # The fast path: the configuration reader of OMNeT++ in this process. InifileContents went with the cffi
+            # binding (69d8693), so this raises a NameError, and opp_run counts the runs, until a binding gives it again.
             inifile_contents = InifileContents(ini_path)
-            return inifile_contents.getNumRunsInConfig(config)
+            return {config: inifile_contents.getNumRunsInConfig(config) for config in configs}
         except Exception as e:
-            inifile_text = read_file(ini_path)
             if configuration_class_regex.search(inifile_text):
                 if self.opp_env_workspace:
                     _logger.warn("Cannot determine number of runs for opp_env project with configuration-class in " + working_directory)
-                    return None
+                    return {config: None for config in configs}
                 executable = self.get_executable(mode=mode)
-                default_args = self.get_default_args()
-                args = [executable, *default_args, "-s", "-f", ini_file, "-c", config, "-q", "numruns"]
+                library_args = self.get_default_args()
             else:
                 if self.opp_env_workspace:
                     omnetpp_project = self.get_omnetpp_project()
@@ -948,17 +965,31 @@ class SimulationProject:
                     executable = self.get_omnetpp_project().get_executable(mode=mode)
                 if executable is None or not os.path.exists(executable):
                     _logger.warn("Cannot determine number of runs: opp_run not found in " + working_directory)
-                    return None
-                default_args = self.get_default_args()
-                args = [executable, *default_args, "-s", "-f", ini_file, "-c", config, "-q", "numruns"]
-            result = run_command_with_logging(args, cwd=working_directory, env=self.get_env(mode=mode), command_line_logger=_logger)
+                    return {config: None for config in configs}
+                library_args = []
+            result = run_command_with_logging([executable, *library_args, "-s", "-f", ini_file, "-a"], cwd=working_directory, env=self.get_env(mode=mode), command_line_logger=_logger)
             if result.returncode == 0:
-                # KLUDGE: this was added to test source dependency based task result caching
-                result.stdout = re.sub(r"INI dependency: (.*)", "", result.stdout)
-                return int(result.stdout)
+                num_runs_in_ini_file = {match.group(1): int(match.group(2)) for match in re.finditer(r"(?m)^Config (.+): (\d+)$", result.stdout)}
             else:
-                _logger.warn("Cannot determine number of runs: " + result.stderr + " in " + working_directory)
-                return None
+                _logger.info("Counting the runs of each config on its own: " + result.stderr.strip() + " in " + working_directory)
+                num_runs_in_ini_file = {}
+            num_runs = dict()
+            for config in configs:
+                if config in num_runs_in_ini_file:
+                    num_runs[config] = num_runs_in_ini_file[config]
+                else:
+                    num_runs[config] = self._get_num_runs_of_opp_run([executable, *self.get_default_args(), "-s", "-f", ini_file, "-c", config, "-q", "numruns"], working_directory, mode)
+            return num_runs
+
+    def _get_num_runs_of_opp_run(self, args, working_directory, mode):
+        result = run_command_with_logging(args, cwd=working_directory, env=self.get_env(mode=mode), command_line_logger=_logger)
+        if result.returncode == 0:
+            # KLUDGE: this was added to test source dependency based task result caching
+            result.stdout = re.sub(r"INI dependency: (.*)", "", result.stdout)
+            return int(result.stdout)
+        else:
+            _logger.warn("Cannot determine number of runs: " + result.stderr + " in " + working_directory)
+            return None
 
     # KLUDGE TODO replace this with a Python binding to the C++ configuration reader
     def collect_ini_file_simulation_configs(self, ini_path, mode="release"):
@@ -1016,9 +1047,10 @@ class SimulationProject:
             set_first(config_dict, line, "real_time_limit")
             set_first(config_dict, line, "record_eventlog")
         general_config_dict = config_dicts["General"]
+        num_runs_in_configs = self.get_num_runs_in_configs(ini_path, list(config_dicts), mode=mode)
         for config, config_dict in config_dicts.items():
             config = config_dict["config"]
-            num_runs = self.get_num_runs_in_config(ini_path, config, mode=mode)
+            num_runs = num_runs_in_configs[config]
             if num_runs is None:
                 continue
             sim_time_limit = get_inherited(config_dicts, config, "sim_time_limit")
