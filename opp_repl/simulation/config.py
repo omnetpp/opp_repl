@@ -23,7 +23,7 @@ class SimulationConfig:
     Represents a simulation config from an INI file under a working directory in a specific simulation project.
     """
 
-    def __init__(self, simulation_project, working_directory, ini_file="omnetpp.ini", config="General", num_runs=1, sim_time_limit=None, cpu_time_limit=None, real_time_limit=None, bounded=False, abstract=False, emulation=False, expected_result="DONE", user_interface="Cmdenv", description=None, record_eventlog=False):
+    def __init__(self, simulation_project, working_directory, ini_file="omnetpp.ini", config="General", num_runs=1, sim_time_limit=None, cpu_time_limit=None, real_time_limit=None, bounded=False, abstract=False, emulation=False, expected_result="DONE", user_interface="Cmdenv", description=None, record_eventlog=False, disabled_feature=None):
         """
         Initializes a new simulation config.
 
@@ -76,6 +76,10 @@ class SimulationConfig:
             record_eventlog (bool):
                 True if the INI file turns on the eventlog for the configuration section (``record-eventlog``
                 with a value other than ``false``).
+
+            disabled_feature (string or None):
+                The id of the disabled feature whose folder holds the working directory, or None. A simulation of
+                such a config is SKIPped: the NED of its network is not built.
         """
         self.simulation_project = simulation_project
         self.working_directory = working_directory
@@ -92,6 +96,7 @@ class SimulationConfig:
         self.user_interface = user_interface
         self.description = description
         self.record_eventlog = record_eventlog
+        self.disabled_feature = disabled_feature
 
     def get_key(self):
         """Identifies this simulation config independently of the simulation project it belongs to."""

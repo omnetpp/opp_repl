@@ -125,33 +125,32 @@ def _read_ned_folder_package(simulation_project, ned_folder):
     return ""
 
 
-def get_disabled_feature_config_folders(simulation_project):
+def get_disabled_feature_by_config_folder(simulation_project):
     """
-    Project-root-relative folders whose owning feature is disabled, resolved
-    through the project's NED folders. Unlike :func:`get_disabled_feature_folders`
-    (which expands ``nedPackages`` only under ``cppSourceRoots`` for the C++
-    build), this maps each disabled feature's ``nedPackages`` to their real NED
-    folder -- e.g. ``inet.showcases.visualizer.osg`` -> ``showcases/visualizer/osg``
-    -- so simulation-config collection can drop configs that cannot run because
-    their feature (hence their network's NED) is not built.
+    Returns ``{folder: feature id}``: the project-root-relative folders whose owning feature is disabled, resolved
+    through the project's NED folders, each with the id of its feature, in the order of the features. Unlike
+    :func:`get_disabled_feature_folders` (which expands ``nedPackages`` only under ``cppSourceRoots`` for the C++
+    build), this maps each disabled feature's ``nedPackages`` to their real NED folder -- e.g.
+    ``inet.showcases.visualizer.osg`` -> ``showcases/visualizer/osg`` -- because a config in such a folder cannot
+    run: the NED of its network is not built. A folder of two features names the first.
     """
     _, features = _parse_oppfeatures(simulation_project)
     if not features:
-        return []
+        return {}
     state = _parse_oppfeaturestate(simulation_project)
     disabled_packages = []
     for f in features:
         if not state.get(f.id, f.initially_enabled):
-            disabled_packages.extend(f.ned_packages)
+            disabled_packages.extend((package, f.id) for package in f.ned_packages)
     if not disabled_packages:
-        return []
+        return {}
     ned_folder_base = {}
     for ned_folder in simulation_project.ned_folders:
         pkg = _read_ned_folder_package(simulation_project, ned_folder)
         if pkg is not None:
             ned_folder_base[ned_folder] = pkg
-    folders = []
-    for dp in disabled_packages:
+    feature_by_folder = {}
+    for dp, feature_id in disabled_packages:
         # Map the package to a folder via the NED folder with the longest
         # base-package prefix (e.g. "inet.showcases" wins over "inet").
         best_folder = best_base = None
@@ -161,14 +160,28 @@ def get_disabled_feature_config_folders(simulation_project):
                     best_folder, best_base = ned_folder, base
         if best_folder is not None:
             sub = dp[len(best_base):].lstrip(".").replace(".", "/")
-            folders.append(os.path.join(best_folder, sub) if sub else best_folder)
-    seen = set()
-    out = []
-    for p in folders:
-        if p not in seen:
-            seen.add(p)
-            out.append(p)
-    return out
+            feature_by_folder.setdefault(os.path.join(best_folder, sub) if sub else best_folder, feature_id)
+    return feature_by_folder
+
+
+def get_disabled_feature_config_folders(simulation_project):
+    """
+    Project-root-relative folders whose owning feature is disabled (see
+    :func:`get_disabled_feature_by_config_folder`), so that simulation-config
+    collection can drop the configs that cannot run.
+    """
+    return list(get_disabled_feature_by_config_folder(simulation_project))
+
+
+def get_disabled_feature_of_working_directory(working_directory, disabled_feature_by_folder):
+    """
+    Returns the id of the disabled feature whose folder holds ``working_directory`` (relative to the project root),
+    or None. ``disabled_feature_by_folder`` is the result of :func:`get_disabled_feature_by_config_folder`.
+    """
+    for folder, feature_id in disabled_feature_by_folder.items():
+        if working_directory == folder or working_directory.startswith(folder + os.sep):
+            return feature_id
+    return None
 
 
 def has_features(simulation_project):

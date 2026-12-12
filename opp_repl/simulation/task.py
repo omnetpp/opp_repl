@@ -541,6 +541,8 @@ class SimulationTask(Task):
         self.simulation_config.simulation_project.build(mode=self.mode, build_engine=self.build_engine)
 
     def run_protected(self, prepend_args=[], append_args=[],  simulation_runner=None, simulation_runner_class=None, build=None, run_unbounded=False, **kwargs):
+        if self.simulation_config.disabled_feature:
+            return self.task_result_class(task=self, result="SKIP", expected_result="SKIP", reason="Disabled feature " + self.simulation_config.disabled_feature)
         if not run_unbounded and not self.is_bounded():
             return self.task_result_class(task=self, result="SKIP", expected_result="SKIP", reason="Unbounded simulation")
         if (build if build is not None else self.build):

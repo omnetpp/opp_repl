@@ -26,6 +26,7 @@ from opp_repl.test.self.fingerprint_store_fixtures import *
 store_module = importlib.import_module("opp_repl.test.fingerprint.store")
 formats = importlib.import_module("opp_repl.test.fingerprint.formats")
 fingerprint_task = importlib.import_module("opp_repl.test.fingerprint.task")
+features = importlib.import_module("opp_repl.simulation.features")
 
 def make_entry(ingredients="tplx", fingerprint="1111-1111", **fields):
     return {"working_directory": "examples/x", "ini_file": "omnetpp.ini", "config": "General", "run_number": 0, "sim_time_limit": "10s",
@@ -800,6 +801,39 @@ class StoredRunsTestCase(StoreFileTestCase):
             group.tasks[0].simulation_task.run_protected = lambda **kwargs: (_ for _ in ()).throw(FileNotFoundError(2, "No such file or directory"))
         results = list(fingerprint_task.get_fingerprint_test_results(tasks.run(output_stream=io.StringIO())))
         self.assertEqual([(result.task.ingredients, result.result) for result in results], [("tplx", "ERROR"), ("tplx", "ERROR"), ("tplx", "ERROR"), ("~tNl", "ERROR"), ("tplx", "ERROR"), ("tplx", "ERROR")])
+
+    def make_project_with_disabled_feature(self):
+        """The project of the store, in which the feature FeatureB, which owns examples/b, is disabled."""
+        os.makedirs(self.get_path("examples"))
+        self.write_file("examples/package.ned", "package test.examples;\n")
+        self.write_file(".oppfeatures", '<?xml version="1.0" ?>\n<features cppSourceRoots="src">\n'
+                                        '    <feature id="FeatureB" name="Feature B" initiallyEnabled="false" nedPackages="test.examples.b"/>\n</features>\n')
+        project = SimulationProject(name="fingerprint_store_test", root_folder=self.folder.name, ned_folders=["examples"], test_parameters={"fingerprint": {"store": ["store.json"]}})
+        project.get_simulation_configs = self.project.get_simulation_configs
+        return project
+
+    def test_a_run_of_a_disabled_feature_is_skipped_as_expected(self):
+        project = self.make_project_with_disabled_feature()
+        self.assertEqual(features.get_disabled_feature_by_config_folder(project), {"examples/b": "FeatureB"})
+        self.assertEqual(features.get_disabled_feature_config_folders(project), ["examples/b"])
+        tasks = fingerprint_task.get_fingerprint_test_tasks(simulation_project=project, stored_only=True, ingredients_list=["tplx", "~tNl"], build=False, concurrent=False)
+        self.assertEqual([group.tasks[0].simulation_task.simulation_config.disabled_feature for group in tasks.tasks], [None, None, "FeatureB", "FeatureB", "FeatureB"])
+        # the runs of examples/a are not SKIPped: they would run, which the stub stops
+        for group in tasks.tasks[:2]:
+            group.tasks[0].simulation_task.run_protected = lambda **kwargs: (_ for _ in ()).throw(FileNotFoundError(2, "No such file or directory"))
+        results = list(fingerprint_task.get_fingerprint_test_results(tasks.run(output_stream=io.StringIO())))
+        self.assertEqual([(result.task.ingredients, result.result, result.expected, result.reason) for result in results],
+                         [("tplx", "ERROR", False, "Exception during task execution")] * 2 +
+                         [(ingredients, "SKIP", True, "Disabled feature FeatureB") for ingredients in ["tplx", "~tNl", "tplx", "tplx"]])
+
+    def test_an_update_skips_a_run_of_a_disabled_feature_as_expected(self):
+        project = self.make_project_with_disabled_feature()
+        entries = formats.read_fingerprint_store(self.get_path("store.json"))
+        update_tasks = fingerprint_task.get_update_correct_fingerprint_tasks(simulation_project=project, stored_only=True, ingredients_list=["tplx", "~tNl"], build=False, concurrent=False,
+                                                                             working_directory_filter="examples/b")
+        results = update_tasks.run(output_stream=io.StringIO())
+        self.assertEqual([(result.result, result.expected, result.reason) for result in results.results], [("SKIP", True, "Disabled feature FeatureB")] * 3)
+        self.assertEqual(formats.read_fingerprint_store(self.get_path("store.json")), entries)
 
 class ConverterTestCase(StoreFileTestCase):
     """The converter of store files, opp_convert_fingerprint_store, and read_fingerprint_store()."""

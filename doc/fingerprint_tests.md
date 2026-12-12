@@ -77,8 +77,12 @@ and no run is counted before the tests start.  Each run is tested at the
 `sim_time_limit` of its store entry.
 
 A stored run is therefore never left out of the test.  A run that cannot run
-any more reports `ERROR`: its config was removed or renamed, its ini file or
-working directory is gone, or its feature is disabled.  The config of a stored
+any more reports `ERROR`: its config was removed or renamed, or its ini file or
+working directory is gone.  A run whose working directory is in the folder of
+a disabled feature is `SKIP`ped, as expected, with the reason
+`Disabled feature <id>`; `opp_featuretool enable <id>` and a build let it run.
+A feature that owns no simulation folder, only packages under `src`, is not
+seen this way: the runs that need it report `ERROR`.  The config of a stored
 run is not checked either: a stored run of an abstract config, an emulation
 config or a config with another user interface runs as well, with Cmdenv.
 Such a run belongs out of the store.
@@ -184,7 +188,8 @@ Which runs and limits an update records depends on `stored_only`:
   ingredients that the store holds at that limit.  As in the test, the runs
   come from the store, without collecting the simulation configs (see
   [Which runs are tested](#which-runs-are-tested)).  A run that cannot run
-  any more gives `ERROR`, and its entries stay as they are.  This is the
+  any more gives `ERROR`, a run of a disabled feature gives `SKIP`, and the
+  entries of both stay as they are.  This is the
   normal update after an intentional change.
 - `stored_only=False` records every ingredient for every run of the
   collected configs: at the stored limits of the run, or else at

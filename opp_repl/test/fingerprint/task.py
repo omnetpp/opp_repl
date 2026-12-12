@@ -14,6 +14,7 @@ from opp_repl.simulation.task import *
 
 from opp_repl.common.ide import *
 from opp_repl.simulation.project import *
+from opp_repl.simulation.features import get_disabled_feature_by_config_folder, get_disabled_feature_of_working_directory
 from opp_repl.test.fingerprint.environment import get_fingerprint_environment, get_environment_differences, describe_environment_differences, describe_failure_environments
 from opp_repl.test.fingerprint.store import *
 from opp_repl.test.simulation import *
@@ -427,7 +428,9 @@ def get_stored_simulation_tasks(correct_fingerprint_store, simulation_project=No
     whose ini file cannot be read, reports ERROR when it runs.
 
     A simulation config made from a key only names the run: it is not abstract, not an emulation, has no
-    ``sim_time_limit`` (the store gives the limit of each test and update) and its user interface is ``Cmdenv``.
+    ``sim_time_limit`` (the store gives the limit of each test and update) and its user interface is ``Cmdenv``. A run
+    whose working directory is in the folder of a disabled feature gets the feature in ``disabled_feature``, and
+    its simulation is SKIPped, as expected.
 
     Parameters:
         correct_fingerprint_store (:py:class:`FingerprintStore`):
@@ -458,6 +461,7 @@ def get_stored_simulation_tasks(correct_fingerprint_store, simulation_project=No
     if simulation_project is None:
         simulation_project = get_default_simulation_project()
     selected_config_keys = None if simulation_configs is None else {simulation_config.get_key() for simulation_config in simulation_configs}
+    disabled_feature_by_folder = get_disabled_feature_by_config_folder(simulation_project)
     stored_runs = {(entry["working_directory"], entry["ini_file"], entry["config"], entry["run_number"]) for entry in correct_fingerprint_store.get_entries()}
     # sorted, because the order of a set changes between processes, and a split of the task list must give the same
     # slices in each process; the integer runs of a config come before its iteration-variable run filters
@@ -475,7 +479,8 @@ def get_stored_simulation_tasks(correct_fingerprint_store, simulation_project=No
         if not matches_filter(str(stored_run_number), run_number_filter, exclude_run_number_filter, True):
             continue
         if key not in simulation_config_by_key:
-            simulation_config_by_key[key] = SimulationConfig(simulation_project, working_directory, ini_file=ini_file, config=config)
+            simulation_config_by_key[key] = SimulationConfig(simulation_project, working_directory, ini_file=ini_file, config=config,
+                                                             disabled_feature=get_disabled_feature_of_working_directory(working_directory, disabled_feature_by_folder))
         simulation_config = simulation_config_by_key[key]
         if simulation_config.matches_filter(**kwargs):
             # the task of get_simulation_tasks for this run, whose config has no sim_time_limit
@@ -687,6 +692,9 @@ class FingerprintUpdateTask(SimulationUpdateTask):
             ingredients_append_args = ingredients_append_args.union(get_ingredients_append_args(ingredients))
         fingerprint_append_args = ["--fingerprint", fingerprint_arg, *no_result_files_append_args, *no_statistics_append_args] + sorted(ingredients_append_args)
         simulation_task_result = self.simulation_task.run_protected(output_stream=output_stream, append_args=fingerprint_append_args + self.run_append_args + append_args, **kwargs)
+        if simulation_task_result.result == "SKIP":
+            # the simulation did not run, for example because its feature is disabled: nothing to record
+            return FingerprintUpdateTaskResult(task=self, simulation_task_result=simulation_task_result, result="SKIP", expected_result="SKIP", reason=simulation_task_result.reason)
         if get_time_limit_error_reason(simulation_task_result):
             return FingerprintUpdateTaskResult(task=self, simulation_task_result=simulation_task_result, result="ERROR", expected_result=expected_result, reason=get_time_limit_error_reason(simulation_task_result),
                                                error_message="the run stopped before its sim-time-limit " + str(self.simulation_task.sim_time_limit))
