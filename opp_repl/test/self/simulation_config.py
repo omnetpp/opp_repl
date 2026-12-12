@@ -2,7 +2,8 @@
 """
 Tests which simulation configs are emulation configs: those whose section in the ini file says
 ``# emulation = true``, and those whose working directory the ``emulation_working_directory_filter`` of their
-project matches. Also tests how the ini file reader reads ``abstract``.
+project matches. Also tests how the ini file reader reads ``abstract``, and that it stops at a value of either
+directive other than true or false.
 
 The tests build and run no simulation.
 """
@@ -56,7 +57,7 @@ class EmulationConfigTestCase(unittest.TestCase):
         self.assertEqual(self.collect("examples/ext", text, emulation_working_directory_filter=EMULATION_FOLDERS), {"General": False, "Ext": True, "Background": False})
 
     def test_the_directive_reads_true_and_false(self):
-        text = "[General]\nnetwork = N\n\n[Config On]\n# emulation = TRUE\n\n[Config Off]\n# emulation = false\n"
+        text = "[General]\nnetwork = N\n\n[Config On]\n# emulation = true\n\n[Config Off]\n# emulation = false\n"
         self.assertEqual(self.collect("examples/ext", text), {"General": False, "On": True, "Off": False})
 
     def test_the_directive_is_inherited_through_extends_and_general(self):
@@ -74,8 +75,21 @@ class EmulationConfigTestCase(unittest.TestCase):
         self.assertEqual(self.collect("examples/emulation/x", text, emulation_working_directory_filter=EMULATION_FOLDERS), {"General": True, "Ext": True, "Background": False})
 
     def test_abstract_reads_true_and_false(self):
-        text = "[General]\nnetwork = N\n\n[Config On]\nabstract = TRUE\n\n[Config Commented]\n# abstract = true\n\n[Config Off]\nabstract = false\n\n[Config Plain]\n"
+        text = "[General]\nnetwork = N\n\n[Config On]\nabstract = true\n\n[Config Commented]\n# abstract = true\n\n[Config Off]\nabstract = false\n\n[Config Plain]\n"
         self.assertEqual(self.collect("examples/x", text, attribute="abstract"), {"General": False, "On": True, "Commented": True, "Off": False, "Plain": False})
+
+    def test_a_value_other_than_true_or_false_is_an_error(self):
+        # as in OMNeT++, the case of the letters matters: TRUE is no value
+        for directive, value in [("abstract", "1"), ("abstract", "yes"), ("abstract", '"true"'), ("abstract", ""), ("abstract", "TRUE"),
+                                 ("# abstract", "ture"), ("# emulation", "yes"), ("#emulation", "on"), ("# emulation", ""),
+                                 ("# emulation", "True"), ("# emulation", "FALSE")]:
+            with self.subTest(directive=directive, value=value):
+                text = f"[General]\nnetwork = N\n\n[Config A]\n{directive} = {value}\n"
+                with self.assertRaisesRegex(ValueError, r"omnetpp\.ini:5: .* must be true or false"):
+                    self.collect("examples/x", text)
+        # a comment after the value is no part of it
+        text = "[General]\nnetwork = N\n\n[Config A]\nabstract = true  # meant to be extended\n"
+        self.assertEqual(self.collect("examples/x", text, attribute="abstract"), {"General": False, "A": True})
 
     def test_a_config_keeps_the_flag_it_is_given(self):
         project = SimulationProject(name="inet", root_folder=self.folder.name, emulation_working_directory_filter=EMULATION_FOLDERS)

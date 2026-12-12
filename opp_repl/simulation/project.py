@@ -1030,20 +1030,29 @@ class SimulationProject:
             match = re.match(prefix + key.replace("_", "-") + r" *= *" + value, line)
             if match and config_dict.get(key) is None:
                 config_dict[key] = convert(match.group(1))
+        def parse_true_or_false(key, value):
+            # These directives decide which runs are tested, so a value that is neither true nor false (a typo, "yes",
+            # "1", a quoted "true", "TRUE") stops the reading of the file, instead of quietly meaning false. As in
+            # OMNeT++, the case of the letters matters.
+            value = value.strip()
+            if value not in ("true", "false"):
+                raise ValueError(f"{ini_path}:{line_number}: the value of {key} must be true or false, not {value!r}")
+            return value == "true"
         simulation_configs = []
         working_directory = os.path.dirname(ini_path)
         ini_file = os.path.basename(ini_path)
         file = open(ini_path, encoding="utf-8")
         config_dicts = {"General": create_config_dict("General")}
         config_dict = {}
-        for line in file:
+        for line_number, line in enumerate(file, 1):
             match = re.match(r"\[(Config +)?(.*?)\]", line)
             if match:
                 config = match.group(2) or match.group(3)
                 config_dict = create_config_dict(config)
                 config_dicts[config] = config_dict
-            set_first(config_dict, line, "abstract", r"(\w+)", lambda s: s.lower() == "true", allow_comment=True)
-            set_first(config_dict, line, "emulation", r"(\w+)", lambda s: s.lower() == "true", allow_comment=True)
+            # the value is all of the line up to a comment
+            set_first(config_dict, line, "abstract", r"([^#]*)", lambda s: parse_true_or_false("abstract", s), allow_comment=True)
+            set_first(config_dict, line, "emulation", r"([^#]*)", lambda s: parse_true_or_false("emulation", s), allow_comment=True)
             set_first(config_dict, line, "expected_result", r"\"(\w+)\"", allow_comment=True)
             set_first(config_dict, line, "bounded", r"(\w+)", lambda s: s.lower() == "true", allow_comment=True)
             # remove the comment, but not a '#' inside a quoted value: an even number of

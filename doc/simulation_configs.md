@@ -33,7 +33,8 @@ For each section the parser extracts:
 - **`abstract`** — whether the config is meant to be extended, not run
   directly.  Detected from an `abstract = true` annotation, a
   `(Abstract)` tag in the description, or the absence of a `network`
-  setting in the `[General]` section.
+  setting in the `[General]` section.  The annotation may also be
+  commented out (`# abstract = true`).
 - **`emulation`** — whether the config requires external emulation
   resources.  Marked with an `# emulation = true` comment in the config's
   section of the INI file, in a config that it extends, or in `[General]`:
@@ -45,6 +46,13 @@ For each section the parser extracts:
   relative to the project root.  It decides only for the configs without
   the comment.  INET's `.opp` file sets `r"(^|/)emulation(/|$)"`.  Without
   it, no folder name makes a config an emulation config.
+
+  The value of `abstract` and of `emulation` is `true` or `false`, in
+  lower case, as in OMNeT++.  Another value (`TRUE`, `yes`, `1`, a quoted
+  `"true"`, nothing) is an error that names the file and the line, for
+  example
+  `/path/to/omnetpp.ini:5: the value of emulation must be true or false, not 'yes'`,
+  and the configs of the project are not collected.
 - **`expected_result`** — the expected outcome (`"DONE"` by default; can be
   overridden with `expected-result = "ERROR"` in a comment).
 - **`description`** — the human-readable `description` from the INI file.
