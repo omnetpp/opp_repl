@@ -380,9 +380,9 @@ class SimulationProject:
 
             emulation_working_directory_filter (string or None):
                 A regular expression, searched in the working directory of each config relative to the root folder: a
-                config whose working directory it matches is an emulation config, as if its section of the INI file
-                said ``# emulation = true``. None (the default) means no such test, and only the directive marks
-                emulation configs. For a project whose emulation configs lack the directive, for example
+                config whose working directory it matches is an emulation config, unless the INI file says
+                ``# emulation = false`` for it. It applies to the configs without the directive, own or inherited.
+                None (the default) means no such test, and only the directive marks emulation configs. For a project whose emulation configs lack the directive, for example
                 ``r"(^|/)emulation(/|$)"``.
 
             python_folders (List of strings):
@@ -1060,9 +1060,11 @@ class SimulationProject:
         general_config_dict = config_dicts["General"]
         num_runs_in_configs = self.get_num_runs_in_configs(ini_path, list(config_dicts), mode=mode)
         relative_working_directory = os.path.relpath(working_directory, self.get_full_path("."))
-        # The directive "# emulation = true" in its section marks an emulation config. A project whose emulation configs
-        # lack the directive names their folders in its .opp file instead, with emulation_working_directory_filter
-        # (INET does). opp_repl itself assumes nothing about the names of a project's folders.
+        # The directive "# emulation = true" or "# emulation = false" in its section, in a config that it extends or in
+        # [General] decides whether a config is an emulation config. Only a config without the directive is decided by
+        # its folder: a project whose emulation configs lack the directive names their folders in its .opp file, with
+        # emulation_working_directory_filter (INET does). opp_repl itself assumes nothing about the names of a
+        # project's folders.
         is_emulation_folder = self.emulation_working_directory_filter is not None and re.search(self.emulation_working_directory_filter, relative_working_directory) is not None
         for config, config_dict in config_dicts.items():
             config = config_dict["config"]
@@ -1080,7 +1082,9 @@ class SimulationProject:
             description = config_dict["description"]
             description_abstract = (re.search(r"\((a|A)bstract\)", description) is not None) if description else False
             abstract = (config_dict["network"] is None and config_dict["config"] == "General") or bool(config_dict["abstract"]) or description_abstract
-            emulation = config_dict["emulation"] or is_emulation_folder
+            emulation = get_inherited(config_dicts, config, "emulation")
+            if emulation is None:
+                emulation = is_emulation_folder
             expected_result = config_dict["expected_result"] or "DONE"
             user_interface = config_dict["user_interface"] or general_config_dict["user_interface"]
             # any value but false, also an iteration variable, can turn on the eventlog

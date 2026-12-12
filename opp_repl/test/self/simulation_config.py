@@ -59,6 +59,20 @@ class EmulationConfigTestCase(unittest.TestCase):
         text = "[General]\nnetwork = N\n\n[Config On]\n# emulation = TRUE\n\n[Config Off]\n# emulation = false\n"
         self.assertEqual(self.collect("examples/ext", text), {"General": False, "On": True, "Off": False})
 
+    def test_the_directive_is_inherited_through_extends_and_general(self):
+        text = ("[General]\nnetwork = N\n\n[Config Base]\n# emulation = true\n\n[Config Derived]\nextends = Base\n\n"
+                "[Config NotDerived]\nextends = Base\n# emulation = false\n\n[Config Other]\n")
+        self.assertEqual(self.collect("examples/ext", text), {"General": False, "Base": True, "Derived": True, "NotDerived": False, "Other": False})
+        text = "[General]\nnetwork = N\n# emulation = true\n\n[Config A]\n\n[Config B]\n# emulation = false\n"
+        self.assertEqual(self.collect("examples/general", text), {"General": True, "A": True, "B": False})
+        # Simu5G's emulation/extclientserver_bgTraffic: the config that adds the external interface says so, its base does not
+        text = "[General]\n\n[Config MultiCellBackground]\nnetwork = N\n\n[Config ExtClientServer-bgTraffic]\nextends = MultiCellBackground\n# emulation = true\n"
+        self.assertEqual(self.collect("emulation/extclientserver_bgTraffic", text), {"General": False, "MultiCellBackground": False, "ExtClientServer-bgTraffic": True})
+
+    def test_the_directive_decides_over_the_folder_filter(self):
+        text = "[General]\nnetwork = N\n\n[Config Ext]\n\n[Config Background]\n# emulation = false\n"
+        self.assertEqual(self.collect("examples/emulation/x", text, emulation_working_directory_filter=EMULATION_FOLDERS), {"General": True, "Ext": True, "Background": False})
+
     def test_a_config_keeps_the_flag_it_is_given(self):
         project = SimulationProject(name="inet", root_folder=self.folder.name, emulation_working_directory_filter=EMULATION_FOLDERS)
         self.assertFalse(SimulationConfig(project, "examples/emulation/extclient").emulation)
