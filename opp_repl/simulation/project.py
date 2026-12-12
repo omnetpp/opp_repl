@@ -1043,7 +1043,7 @@ class SimulationProject:
                 config_dict = create_config_dict(config)
                 config_dicts[config] = config_dict
             set_first(config_dict, line, "abstract", r"(\w+)", bool, allow_comment=True)
-            set_first(config_dict, line, "emulation", r"(\w+)", bool, allow_comment=True)
+            set_first(config_dict, line, "emulation", r"(\w+)", lambda s: s.lower() == "true", allow_comment=True)
             set_first(config_dict, line, "expected_result", r"\"(\w+)\"", allow_comment=True)
             set_first(config_dict, line, "bounded", r"(\w+)", lambda s: s.lower() == "true", allow_comment=True)
             # remove the comment, but not a '#' inside a quoted value: an even number of

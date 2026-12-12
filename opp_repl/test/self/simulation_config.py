@@ -55,6 +55,10 @@ class EmulationConfigTestCase(unittest.TestCase):
         self.assertEqual(self.collect("emulation/ext", text), {"General": False, "Ext": True, "Background": False})
         self.assertEqual(self.collect("examples/ext", text, emulation_working_directory_filter=EMULATION_FOLDERS), {"General": False, "Ext": True, "Background": False})
 
+    def test_the_directive_reads_true_and_false(self):
+        text = "[General]\nnetwork = N\n\n[Config On]\n# emulation = TRUE\n\n[Config Off]\n# emulation = false\n"
+        self.assertEqual(self.collect("examples/ext", text), {"General": False, "On": True, "Off": False})
+
     def test_a_config_keeps_the_flag_it_is_given(self):
         project = SimulationProject(name="inet", root_folder=self.folder.name, emulation_working_directory_filter=EMULATION_FOLDERS)
         self.assertFalse(SimulationConfig(project, "examples/emulation/extclient").emulation)
