@@ -185,6 +185,13 @@ class FingerprintTestTask(SimulationTestTask):
             reason = get_time_limit_error_reason(simulation_task_result)
             error_message = "the run stopped before its sim-time-limit " + str(self.sim_time_limit)
             calculated_fingerprint = None
+        elif simulation_task_result.subprocess_result is None:
+            # the simulation did not run, for example because an exception stopped it before it started: it has no
+            # output to check, and its result tells why
+            result = "ERROR"
+            reason = simulation_task_result.reason
+            error_message = simulation_task_result.error_message
+            calculated_fingerprint = None
         else:
             calculated_fingerprint = get_calculated_fingerprint(simulation_task_result, self.fingerprint.ingredients)
             if calculated_fingerprint is None:

@@ -103,3 +103,11 @@ class SimulationThatDidNotStartTestCase(unittest.TestCase):
     def test_the_error_names_the_exception(self):
         result = self.simulation_task.run(output_stream=io.StringIO())
         self.assertEqual((result.result, result.reason, result.error_message), ("ERROR", "Exception during task execution", "FileNotFoundError(2, 'No such file or directory')"))
+
+    def test_each_ingredient_of_a_group_reports_the_error_of_the_simulation(self):
+        group = fingerprint_task.FingerprintTestGroupTask(sim_time_limit="5s", tasks=[fingerprint_task.FingerprintTestTask(simulation_task=self.simulation_task, sim_time_limit="5s", ingredients=ingredients,
+                                                                                                                           fingerprint=Fingerprint("1111-1111", ingredients), test_result="PASS")
+                                                                                      for ingredients in ["tplx", "~tNl"]])
+        results = group.run(output_stream=io.StringIO())
+        self.assertEqual([(result.result, result.expected, result.reason, result.error_message) for result in results.results],
+                         [("ERROR", False, "Exception during task execution", "FileNotFoundError(2, 'No such file or directory')")] * 2)
