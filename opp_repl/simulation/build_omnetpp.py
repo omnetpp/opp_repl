@@ -11,12 +11,12 @@ The main entry point is :py:func:`build_omnetpp_using_tasks`.
 
 import glob
 import logging
-import multiprocessing
 import os
 import re
 import shlex
 
 from opp_repl.common.compile import *
+from opp_repl.common.util import get_num_jobs
 from opp_repl.common.task import *
 
 _logger = logging.getLogger(__name__)
@@ -1391,7 +1391,7 @@ def build_omnetpp_using_makefile(omnetpp_project=None, mode="release", target=No
     if omnetpp_project.is_build_up_to_date(mode=mode, target=target):
         return
     env = omnetpp_project.get_env()
-    args = ["make", "MODE=" + mode, "-j", str(multiprocessing.cpu_count())] + ([target] if target else [])
+    args = ["make", "MODE=" + mode, "-j", str(get_num_jobs())] + ([target] if target else [])
     _logger.info("Building OMNeT++ in %s mode at %s started", mode, root)
     if omnetpp_project.opp_env_workspace:
         opp_env_project = omnetpp_project.opp_env_project or omnetpp_project.name

@@ -35,6 +35,8 @@ import tempfile
 import time
 import xml.etree.ElementTree
 
+from opp_repl.common.util import get_num_jobs
+
 __sphinx_mock__ = True # ignore this module in documentation
 
 _logger = logging.getLogger(__name__)
@@ -225,7 +227,7 @@ def make_system_include_table(simulation_project, translation_units, mode="cover
         def preprocess(unit):
             result = subprocess.run([*args, "-M", "-MT", "x", os.path.relpath(unit, cpp_folder)], cwd=cwd, capture_output=True, text=True)
             return unit, [os.path.realpath(os.path.join(cwd, file)) for file in read_make_rule_files(result.stdout)] if result.returncode == 0 else None
-        with concurrent.futures.ThreadPoolExecutor(num_threads or os.cpu_count()) as executor:
+        with concurrent.futures.ThreadPoolExecutor(num_threads or get_num_jobs()) as executor:
             for unit, files in executor.map(preprocess, units):
                 if files is None:
                     failed.append(unit)
@@ -378,7 +380,7 @@ def make_test_map_build_tables(simulation_project, profile_file, mode="coverage"
         holds the errors of ``opp_nedtool`` (a NED file with a syntax error is not in the table).
     """
     from opp_repl.test.coverage import get_coverage_objects, get_coverage_tool, get_coverage_tool_env
-    num_threads = num_threads or os.cpu_count()
+    num_threads = num_threads or get_num_jobs()
     start_time = time.time()
     root_folder = os.path.realpath(simulation_project.get_full_path("."))
     # the function table

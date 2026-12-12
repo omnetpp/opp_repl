@@ -19,6 +19,24 @@ __sphinx_mock__ = True # ignore this module in documentation
 
 _logger = logging.getLogger(__name__)
 
+def _positive_int(text):
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"not a positive integer: {text!r}")
+    return value
+
+def _add_jobs_argument(parser):
+    parser.add_argument("-j", "--jobs", type=_positive_int, default=None, metavar="N", help="run at most N jobs at the same time: tasks such as simulations and tests, and the jobs of make (default: the number of CPUs)")
+
+def apply_jobs_argument(kwargs):
+    """Sets the number of jobs of the process (:py:func:`set_num_jobs`) from the ``-j`` option of a command, and removes the option from *kwargs*."""
+    jobs = kwargs.pop("jobs", None)
+    if jobs is not None:
+        set_num_jobs(jobs)
+
 def parse_run_tasks_arguments(task_name, extra_args_fn=None):
     description = "Runs all " + task_name + " concurrently in the enclosing project, recursively from the current working directory, as separate processes on localhost."
     parser = argparse.ArgumentParser(description=description)
@@ -29,6 +47,7 @@ def parse_run_tasks_arguments(task_name, extra_args_fn=None):
     parser.add_argument("--no-build", dest="build", action="store_false")
     parser.add_argument("--concurrent", action="store_true", help="run tasks in parallel for faster execution (default: enabled)")
     parser.add_argument("--no-concurrent", dest="concurrent", action="store_false")
+    _add_jobs_argument(parser)
     parser.add_argument("--dry-run", action="store_true", help="show what would be done without actually running anything")
     parser.add_argument("--no-dry-run", dest="dry_run", action="store_false")
     parser.add_argument("-u", "--user-interface", choices=["Cmdenv", "Qtenv"], default="Cmdenv", help="simulation user interface: Cmdenv for command line, Qtenv for graphical; overrides the value from the INI file (default: Cmdenv)")
@@ -81,6 +100,7 @@ def process_run_tasks_arguments(args):
     kwargs.pop("load", None)
     kwargs.pop("result_file", None)
     kwargs["simulation_project"] = simulation_project
+    apply_jobs_argument(kwargs)
     has_filter_kwarg = False
     for k in kwargs.keys():
         has_filter_kwarg = has_filter_kwarg or k.endswith("filter")
@@ -518,7 +538,7 @@ def update_speed_test_results_main():
 def run_self_test_main():
     import unittest
     loader = unittest.TestLoader()
-    suite = loader.loadTestsFromNames(["opp_repl.test.self.dependency", "opp_repl.test.self.coverage", "opp_repl.test.self.opp", "opp_repl.test.self.compare", "opp_repl.test.self.scalar_comparison", "opp_repl.test.self.result_files", "opp_repl.test.self.fingerprint", "opp_repl.test.self.fingerprint_store", "opp_repl.test.self.fingerprint_environment", "opp_repl.test.self.speed", "opp_repl.test.self.worktree", "opp_repl.test.self.baseline", "opp_repl.test.self.test_map", "opp_repl.test.self.test_selection", "opp_repl.test.self.test_bin_scripts", "opp_repl.test.self.num_runs"])
+    suite = loader.loadTestsFromNames(["opp_repl.test.self.dependency", "opp_repl.test.self.coverage", "opp_repl.test.self.opp", "opp_repl.test.self.compare", "opp_repl.test.self.scalar_comparison", "opp_repl.test.self.result_files", "opp_repl.test.self.fingerprint", "opp_repl.test.self.fingerprint_store", "opp_repl.test.self.fingerprint_environment", "opp_repl.test.self.speed", "opp_repl.test.self.worktree", "opp_repl.test.self.baseline", "opp_repl.test.self.test_map", "opp_repl.test.self.test_selection", "opp_repl.test.self.test_bin_scripts", "opp_repl.test.self.num_runs", "opp_repl.test.self.options"])
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     sys.exit(0 if result.wasSuccessful() else 1)
 
@@ -573,6 +593,7 @@ def parse_build_project_arguments():
     parser.add_argument("-L", "--external-command-log-level", choices=["ERROR", "WARN", "INFO", "DEBUG"], default="INFO", help="controls the verbosity of log messages from build tools and compilers (default: INFO)")
     parser.add_argument("--log-file", default=None, help="write all log messages to this file (disabled by default)")
     parser.add_argument("-b", "--build-engine", choices=["makefile", "task"], default="makefile", help="build engine: makefile uses opp_makemake-generated Makefiles, task uses the built-in task system (default: makefile)")
+    _add_jobs_argument(parser)
     parser.add_argument("--handle-exception", default=True, action=argparse.BooleanOptionalAction, help="when enabled, errors are displayed as short messages; use --no-handle-exception to show full stack traces for debugging (default: enabled)")
     parser.add_argument("--load", action="append", default=[], metavar="OPP_FILE", help="load one or more .opp configuration files or directories at startup, can be specified multiple times and supports glob patterns (e.g. --load '*.opp'); when a directory is given, all *.opp files in it are loaded; use --load @opp to load the bundled .opp files shipped with opp_repl; if not specified, the *.opp files of the current working directory, or else of its nearest parent directory that has any, are loaded automatically")
     return parser.parse_args(sys.argv[1:])
@@ -588,6 +609,7 @@ def process_build_project_arguments(args):
     simulation_project = determine_default_simulation_project(name=args.simulation_project)
     kwargs = {k: v for k, v in vars(args).items() if v is not None}
     kwargs.pop("load", None)
+    apply_jobs_argument(kwargs)
     kwargs["simulation_project"] = simulation_project
     return kwargs
 
@@ -625,6 +647,7 @@ def parse_build_omnetpp_arguments():
     parser.add_argument("-L", "--external-command-log-level", choices=["ERROR", "WARN", "INFO", "DEBUG"], default="INFO", help="controls the verbosity of log messages from build tools and compilers (default: INFO)")
     parser.add_argument("--log-file", default=None, help="write all log messages to this file (disabled by default)")
     parser.add_argument("-b", "--build-engine", choices=["makefile", "task"], default="makefile", help="build engine: makefile invokes make in the OMNeT++ tree, task uses the built-in task system (default: makefile)")
+    _add_jobs_argument(parser)
     parser.add_argument("--handle-exception", default=True, action=argparse.BooleanOptionalAction, help="when enabled, errors are displayed as short messages; use --no-handle-exception to show full stack traces for debugging (default: enabled)")
     parser.add_argument("--load", action="append", default=[], metavar="OPP_FILE", help="load one or more .opp configuration files or directories at startup, can be specified multiple times and supports glob patterns (e.g. --load '*.opp'); when a directory is given, all *.opp files in it are loaded; use --load @opp to load the bundled .opp files shipped with opp_repl; if not specified, the *.opp files of the current working directory, or else of its nearest parent directory that has any, are loaded automatically")
     return parser.parse_args(sys.argv[1:])
@@ -659,6 +682,7 @@ def process_build_omnetpp_arguments(args):
     omnetpp_project = _determine_default_omnetpp_project(name=args.omnetpp_project)
     kwargs = {k: v for k, v in vars(args).items() if v is not None}
     kwargs.pop("load", None)
+    apply_jobs_argument(kwargs)
     kwargs.pop("omnetpp_project", None)
     kwargs["omnetpp_project"] = omnetpp_project
     return kwargs
@@ -690,6 +714,7 @@ def parse_clean_omnetpp_arguments():
     parser.add_argument("-L", "--external-command-log-level", choices=["ERROR", "WARN", "INFO", "DEBUG"], default="INFO", help="controls the verbosity of log messages from build tools (default: INFO)")
     parser.add_argument("--log-file", default=None, help="write all log messages to this file (disabled by default)")
     parser.add_argument("-b", "--build-engine", choices=["makefile", "task"], default="makefile", help="clean engine: makefile uses make clean, task removes build artifacts directly (default: makefile)")
+    _add_jobs_argument(parser)
     parser.add_argument("--handle-exception", default=True, action=argparse.BooleanOptionalAction, help="when enabled, errors are displayed as short messages; use --no-handle-exception to show full stack traces for debugging (default: enabled)")
     parser.add_argument("--load", action="append", default=[], metavar="OPP_FILE", help="load one or more .opp configuration files or directories at startup, can be specified multiple times and supports glob patterns (e.g. --load '*.opp'); when a directory is given, all *.opp files in it are loaded; use --load @opp to load the bundled .opp files shipped with opp_repl; if not specified, the *.opp files of the current working directory, or else of its nearest parent directory that has any, are loaded automatically")
     return parser.parse_args(sys.argv[1:])
@@ -705,6 +730,7 @@ def process_clean_omnetpp_arguments(args):
     omnetpp_project = _determine_default_omnetpp_project(name=args.omnetpp_project)
     kwargs = {k: v for k, v in vars(args).items() if v is not None}
     kwargs.pop("load", None)
+    apply_jobs_argument(kwargs)
     kwargs.pop("omnetpp_project", None)
     kwargs["omnetpp_project"] = omnetpp_project
     return kwargs
@@ -736,6 +762,7 @@ def parse_clean_project_arguments():
     parser.add_argument("-L", "--external-command-log-level", choices=["ERROR", "WARN", "INFO", "DEBUG"], default="INFO", help="controls the verbosity of log messages from build tools (default: INFO)")
     parser.add_argument("--log-file", default=None, help="write all log messages to this file (disabled by default)")
     parser.add_argument("-b", "--build-engine", choices=["makefile", "task"], default="makefile", help="clean engine: makefile uses make clean, task removes build artifacts directly (default: makefile)")
+    _add_jobs_argument(parser)
     parser.add_argument("--handle-exception", default=True, action=argparse.BooleanOptionalAction, help="when enabled, errors are displayed as short messages; use --no-handle-exception to show full stack traces for debugging (default: enabled)")
     parser.add_argument("--load", action="append", default=[], metavar="OPP_FILE", help="load one or more .opp configuration files or directories at startup, can be specified multiple times and supports glob patterns (e.g. --load '*.opp'); when a directory is given, all *.opp files in it are loaded; use --load @opp to load the bundled .opp files shipped with opp_repl; if not specified, the *.opp files of the current working directory, or else of its nearest parent directory that has any, are loaded automatically")
     return parser.parse_args(sys.argv[1:])
@@ -751,6 +778,7 @@ def process_clean_project_arguments(args):
     simulation_project = determine_default_simulation_project(name=args.simulation_project)
     kwargs = {k: v for k, v in vars(args).items() if v is not None}
     kwargs.pop("load", None)
+    apply_jobs_argument(kwargs)
     kwargs["simulation_project"] = simulation_project
     return kwargs
 

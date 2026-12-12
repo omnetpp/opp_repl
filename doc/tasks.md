@@ -213,6 +213,11 @@ By default tasks run **concurrently** using all CPU cores, but this can be
 controlled:
 
 - `concurrent=False` — sequential execution.
+- `set_num_jobs(N)` (the `-j N` or `--jobs N` option of every `opp_run_*`,
+  `opp_update_*`, `opp_build_*` and `opp_clean_*` command) — run at most `N`
+  tasks of a list at the same time, instead of one for each CPU.  The same
+  number is the `-j` of `make` in a build.  `set_num_jobs(None)` gives the
+  number of CPUs again.
 - `scheduler` — `"thread"` (default), `"process"` (multiprocessing), or
   `"cluster"` (Dask distributed).
 - `randomize=True` — shuffles execution order.

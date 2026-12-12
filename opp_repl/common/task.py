@@ -938,9 +938,9 @@ class MultipleTasks:
             if self.concurrent:
                 try:
                     if self.scheduler == "thread":
-                        pool = multiprocessing.pool.ThreadPool(multiprocessing.cpu_count())
+                        pool = multiprocessing.pool.ThreadPool(get_num_jobs())
                     elif self.scheduler == "process":
-                        pool = multiprocessing.Pool(multiprocessing.cpu_count(), **{k: v for k, v in kwargs.items() if k == "maxtasksperchild"})
+                        pool = multiprocessing.Pool(get_num_jobs(), **{k: v for k, v in kwargs.items() if k == "maxtasksperchild"})
                     else:
                         raise Exception("Unknown scheduler")
                     partially_applied_function = functools.partial(run_task_with_capturing_output, tasks=tasks, task_count=task_count, **dict(kwargs, output_stream=None if output_stream == sys.stdout else output_stream, keyboard_interrupt_handler=None))

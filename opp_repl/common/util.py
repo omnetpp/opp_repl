@@ -9,6 +9,7 @@ import IPython
 import IPython.terminal.interactiveshell
 import logging
 import math
+import multiprocessing
 import os
 import platform
 import pickle
@@ -206,6 +207,27 @@ def get_default_build_argument():
 def set_default_build_argument(value):
     global _default_build_argument
     _default_build_argument = value
+
+# None: the number of CPUs
+_num_jobs = None
+
+def get_num_jobs():
+    """
+    Returns the number of jobs that run at the same time: the tasks of a task list that runs concurrently, the
+    ini files whose configs are collected, and the jobs of ``make -j``. It is the number of CPUs, unless
+    :py:func:`set_num_jobs` or the ``-j`` option of a command gave another number.
+    """
+    return _num_jobs or multiprocessing.cpu_count()
+
+def set_num_jobs(num_jobs):
+    """
+    Sets the number of jobs that :py:func:`get_num_jobs` returns, for the whole process; None gives the number of
+    CPUs again.
+    """
+    global _num_jobs
+    if num_jobs is not None and (not isinstance(num_jobs, int) or num_jobs < 1):
+        raise ValueError(f"The number of jobs must be a positive integer, but it is {num_jobs!r}")
+    _num_jobs = num_jobs
 
 def get_workspace_path(path):
     workspace_root = os.environ.get("WORKSPACE_ROOT")

@@ -1084,7 +1084,7 @@ class SimulationProject:
         if build:
             self.build(mode=mode, build_engine=build_engine)
         if concurrent:
-            pool = multiprocessing.pool.ThreadPool(multiprocessing.cpu_count())
+            pool = multiprocessing.pool.ThreadPool(get_num_jobs())
             result = list(itertools.chain.from_iterable(pool.map(local_collect_ini_file_simulation_configs, ini_paths)))
         else:
             result = list(itertools.chain.from_iterable(map(local_collect_ini_file_simulation_configs, ini_paths)))

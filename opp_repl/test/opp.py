@@ -17,6 +17,7 @@ import signal
 import subprocess
 import types
 
+from opp_repl.common.util import get_num_jobs
 from opp_repl.simulation.project import *
 from opp_repl.test.task import *
 from opp_repl.test.simulation import *
@@ -173,7 +174,7 @@ class OppTestTask(TestTask):
             subprocess_result = run_command_with_logging(args, cwd=test_directory, env=self.simulation_project.get_env(), command_line_logger=_logger)
             if subprocess_result.returncode != 0:
                 return self.task_result_class(self, result="ERROR", expected_result=expected_result, stderr=subprocess_result.stderr)
-            args = ["make", f"MODE={self.mode}", "-j", str(multiprocessing.cpu_count())]
+            args = ["make", f"MODE={self.mode}", "-j", str(get_num_jobs())]
             subprocess_result = run_command_with_logging(args, cwd=test_directory, env=self.simulation_project.get_env(), command_line_logger=_logger)
             if subprocess_result.returncode != 0:
                 return self.task_result_class(self, result="ERROR", expected_result=expected_result, stderr=subprocess_result.stderr)
@@ -389,7 +390,7 @@ class MultipleOppTestTasks(MultipleSimulationTestTasks):
         # Idempotent: make no-ops when the lib is already up to date.
         lib_directory = self.simulation_project.get_full_path(self.lib_folder or os.path.join(self.test_folder, "lib"))
         if os.path.isfile(os.path.join(lib_directory, "Makefile")):
-            args = ["make", f"MODE={self.mode}", "-j", str(multiprocessing.cpu_count())]
+            args = ["make", f"MODE={self.mode}", "-j", str(get_num_jobs())]
             subprocess_result = run_command_with_logging(args, cwd=lib_directory, env=self.simulation_project.get_env(), command_line_logger=_logger)
             if subprocess_result.returncode != 0:
                 raise Exception(f"Cannot build opp_test support lib in {lib_directory}")
@@ -437,7 +438,7 @@ class BinaryTestTask(TestTask):
         working_directory = self.simulation_project.get_full_path(self.test_folder)
         env = self.simulation_project.get_env(mode=self.mode)
         # Build the folder's own executable (links the already-built project lib).
-        build_args = ["make", "-s", f"MODE={self.mode}", "-j", str(multiprocessing.cpu_count())]
+        build_args = ["make", "-s", f"MODE={self.mode}", "-j", str(get_num_jobs())]
         subprocess_result = run_command_with_logging(build_args, cwd=working_directory, env=env, command_line_logger=_logger)
         if subprocess_result.returncode != 0:
             return self.task_result_class(self, result="ERROR", stderr=subprocess_result.stderr)

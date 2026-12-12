@@ -5,7 +5,6 @@ The main function is :py:func:`build_project`.
 """
 
 import logging
-import multiprocessing
 import os
 import shlex
 import shutil
@@ -14,6 +13,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 from opp_repl.common.compile import *
+from opp_repl.common.util import get_num_jobs
 from opp_repl.simulation.project import *
 
 _logger = logging.getLogger(__name__)
@@ -211,7 +211,7 @@ def build_project_using_makefile(simulation_project=None, mode="release", **kwar
         generate_makefile(simulation_project=simulation_project)
     if not is_build_up_to_date(simulation_project=simulation_project, mode=mode):
         _logger.info(f"Building {simulation_project.get_name()} in {mode} mode started")
-        args = ["make", "MODE=" + mode, "-j", str(multiprocessing.cpu_count())]
+        args = ["make", "MODE=" + mode, "-j", str(get_num_jobs())]
         if simulation_project.opp_env_workspace:
             shell_cmd = "cd " + shlex.quote(cwd) + " && " + shlex.join(args)
             args = ["opp_env", "-l", "WARN", "run", simulation_project.opp_env_project, "-w", simulation_project.opp_env_workspace, "-c", shell_cmd]
@@ -927,7 +927,7 @@ def clean_project_using_makefile(simulation_project, mode="release", **kwargs):
     if not os.path.isfile(os.path.join(cwd, "Makefile")):
         _logger.info(f"Cleaning {simulation_project.get_name()} skipped (no Makefile)")
         return
-    args = ["make", "MODE=" + mode, "-j", str(multiprocessing.cpu_count()), "clean"]
+    args = ["make", "MODE=" + mode, "-j", str(get_num_jobs()), "clean"]
     if simulation_project.opp_env_workspace:
         shell_cmd = "cd " + shlex.quote(cwd) + " && " + shlex.join(args)
         args = ["opp_env", "-l", "WARN", "run", simulation_project.opp_env_project, "-w", simulation_project.opp_env_workspace, "-c", shell_cmd]
