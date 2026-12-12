@@ -1051,6 +1051,7 @@ class SimulationProject:
             set_first(config_dict, line, "record_eventlog")
         general_config_dict = config_dicts["General"]
         num_runs_in_configs = self.get_num_runs_in_configs(ini_path, list(config_dicts), mode=mode)
+        relative_working_directory = os.path.relpath(working_directory, self.get_full_path("."))
         for config, config_dict in config_dicts.items():
             config = config_dict["config"]
             num_runs = num_runs_in_configs[config]
@@ -1067,13 +1068,14 @@ class SimulationProject:
             description = config_dict["description"]
             description_abstract = (re.search(r"\((a|A)bstract\)", description) is not None) if description else False
             abstract = (config_dict["network"] is None and config_dict["config"] == "General") or bool(config_dict["abstract"]) or description_abstract
-            emulation = config_dict["emulation"] or False
+            # a config whose working directory contains "emulation" is an emulation config, also without the directive
+            emulation = config_dict["emulation"] or "emulation" in relative_working_directory
             expected_result = config_dict["expected_result"] or "DONE"
             user_interface = config_dict["user_interface"] or general_config_dict["user_interface"]
             # any value but false, also an iteration variable, can turn on the eventlog
             record_eventlog = get_inherited(config_dicts, config, "record_eventlog")
             record_eventlog = record_eventlog is not None and record_eventlog.strip('" ').lower() != "false"
-            simulation_config = SimulationConfig(self, os.path.relpath(working_directory, self.get_full_path(".")), ini_file=ini_file, config=config, sim_time_limit=sim_time_limit, cpu_time_limit=cpu_time_limit, real_time_limit=real_time_limit, bounded=bounded, num_runs=num_runs, abstract=abstract, emulation=emulation, expected_result=expected_result, user_interface=user_interface, description=description, record_eventlog=record_eventlog)
+            simulation_config = SimulationConfig(self, relative_working_directory, ini_file=ini_file, config=config, sim_time_limit=sim_time_limit, cpu_time_limit=cpu_time_limit, real_time_limit=real_time_limit, bounded=bounded, num_runs=num_runs, abstract=abstract, emulation=emulation, expected_result=expected_result, user_interface=user_interface, description=description, record_eventlog=record_eventlog)
             simulation_configs.append(simulation_config)
         return simulation_configs
 

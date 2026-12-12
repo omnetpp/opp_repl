@@ -87,7 +87,7 @@ class SimulationConfig:
         self.real_time_limit = real_time_limit
         self.bounded = bounded
         self.abstract = abstract
-        self.emulation = emulation or working_directory.find("emulation") != -1
+        self.emulation = emulation
         self.expected_result = expected_result
         self.user_interface = user_interface
         self.description = description
