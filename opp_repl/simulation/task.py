@@ -129,10 +129,11 @@ class SimulationTaskResult(TaskResult):
             self.scalar_file_path = None
             self.vector_file_path = None
         else:
+            # no output: the error message is the one given, for example the exception that stopped the simulation
+            # before it started
             self.time_limit_reached = None
             self.last_event_number = None
             self.last_simulation_time = None
-            self.error_message = None
             self.error_module = None
 
     @property
