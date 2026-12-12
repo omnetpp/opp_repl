@@ -8,6 +8,8 @@ SimulationProject(
     static_libraries=["INET"],
     ned_folders=["src", "examples", "showcases", "tutorials", "tests/networks", "tests/validation"],
     ini_file_folders=["examples", "showcases", "tutorials", "tests/fingerprint", "tests/validation"],
+    # INET's emulation configs (examples/emulation, showcases/emulation) have no "# emulation = true" directive
+    emulation_working_directory_filter=r"(^|/)emulation(/|$)",
     image_folders=["images"],
     include_folders=["src", "src/inet/transportlayer/tcp_lwip/lwip/include", "src/inet/transportlayer/tcp_lwip/lwip/include/ipv4", "src/inet/transportlayer/tcp_lwip/lwip/include/ipv6"],
     cpp_folders=["src"],

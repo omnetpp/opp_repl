@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""
+Tests which simulation configs are emulation configs: those whose section in the ini file says
+``# emulation = true``, and those whose working directory the ``emulation_working_directory_filter`` of their
+project matches.
+
+The tests build and run no simulation.
+"""
+
+import os
+import tempfile
+import unittest
+
+from opp_repl.simulation.config import SimulationConfig
+from opp_repl.simulation.project import SimulationProject
+
+# the filter of INET's .opp file
+EMULATION_FOLDERS = r"(^|/)emulation(/|$)"
+
+class EmulationConfigTestCase(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+
+    def collect(self, working_directory, text, project_name="project", **project_parameters):
+        """Returns the emulation flag of each config of an ini file in the working directory, as the project reads it."""
+        project = SimulationProject(name=project_name, root_folder=self.folder.name, **project_parameters)
+        ini_path = os.path.join(self.folder.name, working_directory, "omnetpp.ini")
+        os.makedirs(os.path.dirname(ini_path), exist_ok=True)
+        with open(ini_path, "w") as file:
+            file.write(text)
+        return {config.config: config.emulation for config in project.collect_ini_file_simulation_configs(ini_path)}
+
+    def test_the_filter_of_the_project_marks_the_configs_of_its_folders(self):
+        text = "[General]\nnetwork = N\n\n[Config A]\n"
+        self.assertEqual(self.collect("examples/emulation/extclient", text, emulation_working_directory_filter=EMULATION_FOLDERS), {"General": True, "A": True})
+        self.assertEqual(self.collect("showcases/emulation", text, emulation_working_directory_filter=EMULATION_FOLDERS), {"General": True, "A": True})
+        self.assertEqual(self.collect("examples/ethernet/lans", text, emulation_working_directory_filter=EMULATION_FOLDERS), {"General": False, "A": False})
+        # the filter is searched in the working directory relative to the project root: without anchors, it also
+        # matches a part of a folder name
+        self.assertEqual(self.collect("examples/myemulation", text, emulation_working_directory_filter=EMULATION_FOLDERS), {"General": False, "A": False})
+        self.assertEqual(self.collect("examples/myemulation", text, emulation_working_directory_filter="emulation"), {"General": True, "A": True})
+
+    def test_without_the_filter_no_folder_makes_an_emulation_config(self):
+        text = "[General]\nnetwork = N\n\n[Config A]\n"
+        self.assertEqual(self.collect("examples/emulation/extclient", text), {"General": False, "A": False})
+        # the name of a project does not decide it either: INET gets the filter from its .opp file
+        self.assertEqual(self.collect("examples/emulation/extclient", text, project_name="inet"), {"General": False, "A": False})
+        # Simu5G's MultiCellBackground needs no external interface, and its folder does not make it an emulation config
+        self.assertEqual(self.collect("emulation/extclientserver_bgTraffic", "[General]\n\n[Config MultiCellBackground]\nnetwork = N\n", project_name="simu5g"),
+                         {"General": False, "MultiCellBackground": False})
+
+    def test_the_directive_of_the_ini_file_marks_an_emulation_config_of_any_project(self):
+        text = "[General]\nnetwork = N\n\n[Config Ext]\n# emulation = true\n\n[Config Background]\n"
+        self.assertEqual(self.collect("emulation/ext", text), {"General": False, "Ext": True, "Background": False})
+        self.assertEqual(self.collect("examples/ext", text, emulation_working_directory_filter=EMULATION_FOLDERS), {"General": False, "Ext": True, "Background": False})
+
+    def test_a_config_keeps_the_flag_it_is_given(self):
+        project = SimulationProject(name="inet", root_folder=self.folder.name, emulation_working_directory_filter=EMULATION_FOLDERS)
+        self.assertFalse(SimulationConfig(project, "examples/emulation/extclient").emulation)
+        self.assertTrue(SimulationConfig(None, "examples/x", emulation=True).emulation)
+
+if __name__ == "__main__":
+    unittest.main()

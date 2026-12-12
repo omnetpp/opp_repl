@@ -35,8 +35,13 @@ For each section the parser extracts:
   `(Abstract)` tag in the description, or the absence of a `network`
   setting in the `[General]` section.
 - **`emulation`** — whether the config requires external emulation
-  resources.  Also auto-detected if the working directory contains
-  `"emulation"`.
+  resources.  Marked with an `# emulation = true` comment in the config's
+  section of the INI file.  A project whose emulation configs lack the
+  comment can name their folders in its `.opp` file instead, with
+  `emulation_working_directory_filter`: a regular expression searched in the
+  working directory of each config, relative to the project root.  INET's
+  `.opp` file sets `r"(^|/)emulation(/|$)"`.  Without it, no folder name
+  makes a config an emulation config.
 - **`expected_result`** — the expected outcome (`"DONE"` by default; can be
   overridden with `expected-result = "ERROR"` in a comment).
 - **`description`** — the human-readable `description` from the INI file.

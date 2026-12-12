@@ -313,7 +313,7 @@ class SimulationProject:
 
     def __init__(self, name, version=None, git_hash=None, git_diff_hash=None, root_folder_environment_variable=None, root_folder=None, root_folder_environment_variable_relative_folder=".", omnetpp_project=None,
                  bin_folder=".", library_folder=".", executables=None, dynamic_libraries=None, static_libraries=None, build_types=["dynamic library"],
-                 ned_folders=["."], ned_exclusions=[], ini_file_folders=["."], python_folders=["python"], image_folders=["."],
+                 ned_folders=["."], ned_exclusions=[], ini_file_folders=["."], emulation_working_directory_filter=None, python_folders=["python"], image_folders=["."],
                  include_folders=["."], cpp_folders=["."], cpp_exclusions=[], cpp_defines=[], msg_folders=["."],
                  media_folder=".", module_image_baseline_folder="media/module_images", statistics_folder=".", fingerprint_store="fingerprint.json", speed_store="speed.json",
                  validation_test_runner=None, test_parameters=None,
@@ -377,6 +377,13 @@ class SimulationProject:
 
             ini_file_folders (List of strings):
                 The list of root folder relative directories for INI files.
+
+            emulation_working_directory_filter (string or None):
+                A regular expression, searched in the working directory of each config relative to the root folder: a
+                config whose working directory it matches is an emulation config, as if its section of the INI file
+                said ``# emulation = true``. None (the default) means no such test, and only the directive marks
+                emulation configs. For a project whose emulation configs lack the directive, for example
+                ``r"(^|/)emulation(/|$)"``.
 
             python_folders (List of strings):
                 The list of root folder relative directories for Python source files.
@@ -559,6 +566,7 @@ class SimulationProject:
         self.ned_folders = ned_folders
         self.ned_exclusions = ned_exclusions
         self.ini_file_folders = ini_file_folders
+        self.emulation_working_directory_filter = emulation_working_directory_filter
         self.python_folders = python_folders
         self.image_folders = image_folders
         self.include_folders = include_folders
@@ -1052,6 +1060,10 @@ class SimulationProject:
         general_config_dict = config_dicts["General"]
         num_runs_in_configs = self.get_num_runs_in_configs(ini_path, list(config_dicts), mode=mode)
         relative_working_directory = os.path.relpath(working_directory, self.get_full_path("."))
+        # The directive "# emulation = true" in its section marks an emulation config. A project whose emulation configs
+        # lack the directive names their folders in its .opp file instead, with emulation_working_directory_filter
+        # (INET does). opp_repl itself assumes nothing about the names of a project's folders.
+        is_emulation_folder = self.emulation_working_directory_filter is not None and re.search(self.emulation_working_directory_filter, relative_working_directory) is not None
         for config, config_dict in config_dicts.items():
             config = config_dict["config"]
             num_runs = num_runs_in_configs[config]
@@ -1068,8 +1080,7 @@ class SimulationProject:
             description = config_dict["description"]
             description_abstract = (re.search(r"\((a|A)bstract\)", description) is not None) if description else False
             abstract = (config_dict["network"] is None and config_dict["config"] == "General") or bool(config_dict["abstract"]) or description_abstract
-            # a config whose working directory contains "emulation" is an emulation config, also without the directive
-            emulation = config_dict["emulation"] or "emulation" in relative_working_directory
+            emulation = config_dict["emulation"] or is_emulation_folder
             expected_result = config_dict["expected_result"] or "DONE"
             user_interface = config_dict["user_interface"] or general_config_dict["user_interface"]
             # any value but false, also an iteration variable, can turn on the eventlog
