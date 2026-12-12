@@ -37,6 +37,18 @@ def apply_jobs_argument(kwargs):
     if jobs is not None:
         set_num_jobs(jobs)
 
+def apply_store_argument(kwargs, simulation_project):
+    """
+    Makes the files of the ``--store`` option of a fingerprint test or update the fingerprint store of the project,
+    and removes the option from *kwargs*. A command is one process, so the files replace the store of the project for
+    this command only. A relative path is relative to the current folder.
+    """
+    store = kwargs.pop("store", None)
+    if store is not None:
+        if kwargs.get("changes"):
+            raise ValueError("--store cannot be used with --changes: the change-based test selection reads the store of the project")
+        simulation_project.fingerprint_store = [os.path.abspath(path) for path in store]
+
 def parse_run_tasks_arguments(task_name, extra_args_fn=None):
     description = "Runs all " + task_name + " concurrently in the enclosing project, recursively from the current working directory, as separate processes on localhost."
     parser = argparse.ArgumentParser(description=description)
@@ -101,6 +113,7 @@ def process_run_tasks_arguments(args):
     kwargs.pop("result_file", None)
     kwargs["simulation_project"] = simulation_project
     apply_jobs_argument(kwargs)
+    apply_store_argument(kwargs, simulation_project)
     has_filter_kwarg = False
     for k in kwargs.keys():
         has_filter_kwarg = has_filter_kwarg or k.endswith("filter")
@@ -170,11 +183,15 @@ def _fingerprint_extra_args(parser):
     parser.add_argument("--exclude-tag-filter", default=None, metavar="REGEX", help="exclude the runs whose tags in the fingerprint store match this regular expression")
     parser.add_argument("--append-args", nargs=argparse.REMAINDER, default=None, metavar="ARGS", help="pass all following arguments to opp_run, for example --append-args --fingerprint-modules='**.host[0].**'; must be the last option")
 
+def _store_extra_args(parser):
+    parser.add_argument("--store", action="append", default=None, metavar="FILE", help="use this fingerprint store file instead of the store of the project; can be specified multiple times for a store of several files; a relative path is relative to the current folder; cannot be used with --changes")
+
 def _test_map_records_extra_args(parser):
     parser.add_argument("--test-map-records", default=None, metavar="FOLDER", help="write the record of each run for the test map into this folder (one folder for each run), and the profile of each run into the profile pool; needs -m coverage")
 
 def _run_fingerprint_tests_extra_args(parser):
     _fingerprint_extra_args(parser)
+    _store_extra_args(parser)
     _test_map_records_extra_args(parser)
 
 def run_fingerprint_tests_main():
@@ -400,8 +417,12 @@ def run_all_tests_main():
 def run_release_tests_main():
     run_tasks_main(run_release_tests, "release tests")
 
+def _update_fingerprint_test_results_extra_args(parser):
+    _fingerprint_extra_args(parser)
+    _store_extra_args(parser)
+
 def update_fingerprint_test_results_main():
-    run_tasks_main(update_fingerprint_test_results, "update fingerprint test results", extra_args_fn=_fingerprint_extra_args)
+    run_tasks_main(update_fingerprint_test_results, "update fingerprint test results", extra_args_fn=_update_fingerprint_test_results_extra_args)
 
 def convert_fingerprint_store_main():
     from opp_repl.test.fingerprint import environment

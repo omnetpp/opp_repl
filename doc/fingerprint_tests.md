@@ -270,6 +270,18 @@ With several files, each entry stays in its own file when the store writes
 them back.  A new entry goes into the file of the other entries of its run,
 or else into the first file.  No two files can hold the same entry.
 
+To use other files for one command, for example to try converted store
+files before they replace the project's, give them with the `--store`
+option of `opp_run_fingerprint_tests` and
+`opp_update_fingerprint_test_results` (see [Command Line](#command-line)).
+In the REPL, assign the files to the attribute of the project; an absolute
+path is used as it is:
+
+```python
+simu5g_project.fingerprint_store = ["/tmp/trial/simulations.yaml"]
+run_fingerprint_tests(simulation_project=simu5g_project)
+```
+
 A new entry of a stored run gets the `append_args` and the `tags` of the
 run, so that an update with a new ingredient or a new limit runs the
 simulation as before.
@@ -586,6 +598,11 @@ Both commands also take these options:
   fingerprint, or every selected run (see the update result above).
 - `--tag-filter REGEX` and `--exclude-tag-filter REGEX` — select runs by
   their tags in the store (see above).
+- `--store FILE` — use this store file instead of the store of the project;
+  give the option once for each file of a store of several files.  A
+  relative path is relative to the current folder.  It cannot be used with
+  `--changes`, since the change-based test selection reads the store of the
+  project.
 - `--append-args ARGS...` — pass all following arguments to `opp_run`, for
   example `--append-args --fingerprint-modules='**.host[0].**'` to find the
   module where a fingerprint changes.  It must be the last option.

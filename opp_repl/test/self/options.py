@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Tests the options of the commands that the project's settings do not give: the number of jobs (``-j``).
+Tests the options of the commands that the project's settings do not give: the number of jobs (``-j``) and the
+fingerprint store of one command (``--store``).
 
 The tests build and run no simulation.
 """
@@ -10,16 +11,22 @@ import io
 import multiprocessing
 import os
 import sys
+import tempfile
 import threading
 import time
 import unittest
 import unittest.mock
 
 from opp_repl.common.task import MultipleTasks, Task
+from opp_repl.simulation.project import SimulationProject
+
+from opp_repl.test.self.fingerprint_store_fixtures import *
 
 # the package attributes are not these modules after the star imports
 util = importlib.import_module("opp_repl.common.util")
 main = importlib.import_module("opp_repl.main")
+store_module = importlib.import_module("opp_repl.test.fingerprint.store")
+formats = importlib.import_module("opp_repl.test.fingerprint.formats")
 
 _PACKAGE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -99,6 +106,58 @@ class JobsOptionTestCase(unittest.TestCase):
         kwargs = {"mode": "debug"}
         main.apply_jobs_argument(kwargs)
         self.assertEqual((util.get_num_jobs(), kwargs), (multiprocessing.cpu_count(), {"mode": "debug"}))
+
+class StoreOptionTestCase(unittest.TestCase):
+    """A store of other files for one command, for example to try converted store files before they replace the project's."""
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        for name, csv_text in [("simulations.yaml", SIMU5G_SIMULATIONS_CSV_SLICE), ("simulations_d2d.yaml", SIMU5G_SIMULATIONS_D2D_CSV_SLICE)]:
+            store_file, entries = formats.parse_fingerprint_store(csv_text, "simulations.csv", syntax="csv")
+            target_file = formats.FingerprintStoreFile(name, sorted=store_file.sorted, notes=store_file.notes, trailing_notes=store_file.trailing_notes)
+            with open(os.path.join(self.folder.name, name), "w") as file:
+                file.write(formats.format_fingerprint_store(target_file, entries))
+        self.project = SimulationProject(name="store_option_test", root_folder=self.folder.name, test_parameters={"fingerprint": {"store": ["simulations.yaml", "simulations_d2d.yaml"]}})
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.folder.name)
+
+    def parse(self, function, *args, **kwargs):
+        with unittest.mock.patch.object(sys, "argv", ["command", *args]):
+            return function(**kwargs)
+
+    def test_the_fingerprint_test_and_update_commands_have_the_option(self):
+        args = self.parse(main.parse_run_tasks_arguments, "--store", "a.yaml", "--store", "b.yaml", task_name="fingerprint tests", extra_args_fn=main._run_fingerprint_tests_extra_args)
+        self.assertEqual(args.store, ["a.yaml", "b.yaml"])
+        args = self.parse(main.parse_run_tasks_arguments, "--store", "a.yaml", task_name="update fingerprint test results", extra_args_fn=main._update_fingerprint_test_results_extra_args)
+        self.assertEqual(args.store, ["a.yaml"])
+        for task_name, extra_args_fn in [("smoke tests", None), ("test map", main._update_test_map_extra_args)]:
+            with self.subTest(task_name=task_name), unittest.mock.patch.object(sys, "stderr", io.StringIO()), self.assertRaises(SystemExit):
+                self.parse(main.parse_run_tasks_arguments, "--store", "a.yaml", task_name=task_name, extra_args_fn=extra_args_fn)
+
+    def test_the_files_of_the_option_are_the_store_of_the_command(self):
+        self.assertEqual(len(store_module.get_correct_fingerprint_store(self.project).get_entries()), 40 + 32)
+        os.makedirs("sub")
+        os.chdir("sub")
+        kwargs = {"store": ["../simulations_d2d.yaml"], "mode": "debug"}
+        main.apply_store_argument(kwargs, self.project)
+        self.assertEqual(kwargs, {"mode": "debug"})
+        # relative to the current folder, and the store of the project is not read again
+        self.assertEqual(self.project.fingerprint_store, [os.path.join(self.folder.name, "simulations_d2d.yaml")])
+        store = store_module.get_correct_fingerprint_store(self.project)
+        self.assertEqual(store.file_names, [os.path.join(self.folder.name, "simulations_d2d.yaml")])
+        self.assertEqual(len(store.get_entries()), 32)
+        self.assertIs(store_module.get_correct_fingerprint_store(self.project), store)
+
+    def test_the_option_cannot_be_used_with_the_change_based_test_selection(self):
+        with self.assertRaisesRegex(ValueError, "--store cannot be used with --changes"):
+            main.apply_store_argument({"store": ["simulations.yaml"], "changes": "worktree"}, self.project)
+        self.assertEqual(self.project.fingerprint_store, ["simulations.yaml", "simulations_d2d.yaml"])
+
+    def test_without_the_option_the_store_of_the_project_stays(self):
+        kwargs = {"mode": "debug"}
+        main.apply_store_argument(kwargs, self.project)
+        self.assertEqual((kwargs, self.project.fingerprint_store), ({"mode": "debug"}, ["simulations.yaml", "simulations_d2d.yaml"]))
 
 if __name__ == "__main__":
     unittest.main()

@@ -215,8 +215,15 @@ class FingerprintStore:
         list(map(lambda element: self.entries.remove(element), self.filter_entries(**kwargs)))
 
 def get_correct_fingerprint_store(simulation_project):
-    if not simulation_project in _correct_fingerprint_stores:
-        file_names = simulation_project.fingerprint_store
-        file_names = [file_names] if isinstance(file_names, str) else file_names
-        _correct_fingerprint_stores[simulation_project] = FingerprintStore(simulation_project, [simulation_project.get_full_path(file_name) for file_name in file_names])
-    return _correct_fingerprint_stores[simulation_project]
+    """
+    Returns the fingerprint store of a project: the files of its attribute ``fingerprint_store``. The store is read
+    once and kept; if the attribute names other files, for example after the ``--store`` option of a command or an
+    assignment in the REPL, this returns a new store of those files.
+    """
+    file_names = simulation_project.fingerprint_store
+    file_names = [file_names] if isinstance(file_names, str) else file_names
+    file_names = [simulation_project.get_full_path(file_name) for file_name in file_names]
+    store = _correct_fingerprint_stores.get(simulation_project)
+    if store is None or store.file_names != file_names:
+        store = _correct_fingerprint_stores[simulation_project] = FingerprintStore(simulation_project, file_names)
+    return store

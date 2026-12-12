@@ -416,7 +416,10 @@ class SimulationProject:
 
             fingerprint_store (String or list of strings):
                 The relative path of the fingerprint store for fingerprint tests, a JSON or YAML file, or a list of
-                such paths for a store of several files. See :doc:`Fingerprint tests </fingerprint_tests>`.
+                such paths for a store of several files. See :doc:`Fingerprint tests </fingerprint_tests>`. The
+                attribute of the same name can be set to use another store, for example to try a store before it
+                replaces the one of the project; an absolute path is used as it is. The ``--store`` option of the
+                fingerprint test and update commands sets it for one command.
 
             speed_store (String):
                 The relative path of the JSON measurement store for speed tests.
