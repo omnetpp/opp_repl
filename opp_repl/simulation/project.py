@@ -1042,7 +1042,7 @@ class SimulationProject:
                 config = match.group(2) or match.group(3)
                 config_dict = create_config_dict(config)
                 config_dicts[config] = config_dict
-            set_first(config_dict, line, "abstract", r"(\w+)", bool, allow_comment=True)
+            set_first(config_dict, line, "abstract", r"(\w+)", lambda s: s.lower() == "true", allow_comment=True)
             set_first(config_dict, line, "emulation", r"(\w+)", lambda s: s.lower() == "true", allow_comment=True)
             set_first(config_dict, line, "expected_result", r"\"(\w+)\"", allow_comment=True)
             set_first(config_dict, line, "bounded", r"(\w+)", lambda s: s.lower() == "true", allow_comment=True)

@@ -2,7 +2,7 @@
 """
 Tests which simulation configs are emulation configs: those whose section in the ini file says
 ``# emulation = true``, and those whose working directory the ``emulation_working_directory_filter`` of their
-project matches.
+project matches. Also tests how the ini file reader reads ``abstract``.
 
 The tests build and run no simulation.
 """
@@ -22,14 +22,14 @@ class EmulationConfigTestCase(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
 
-    def collect(self, working_directory, text, project_name="project", **project_parameters):
-        """Returns the emulation flag of each config of an ini file in the working directory, as the project reads it."""
+    def collect(self, working_directory, text, project_name="project", attribute="emulation", **project_parameters):
+        """Returns the emulation flag (or another attribute) of each config of an ini file in the working directory, as the project reads it."""
         project = SimulationProject(name=project_name, root_folder=self.folder.name, **project_parameters)
         ini_path = os.path.join(self.folder.name, working_directory, "omnetpp.ini")
         os.makedirs(os.path.dirname(ini_path), exist_ok=True)
         with open(ini_path, "w") as file:
             file.write(text)
-        return {config.config: config.emulation for config in project.collect_ini_file_simulation_configs(ini_path)}
+        return {config.config: getattr(config, attribute) for config in project.collect_ini_file_simulation_configs(ini_path)}
 
     def test_the_filter_of_the_project_marks_the_configs_of_its_folders(self):
         text = "[General]\nnetwork = N\n\n[Config A]\n"
@@ -72,6 +72,10 @@ class EmulationConfigTestCase(unittest.TestCase):
     def test_the_directive_decides_over_the_folder_filter(self):
         text = "[General]\nnetwork = N\n\n[Config Ext]\n\n[Config Background]\n# emulation = false\n"
         self.assertEqual(self.collect("examples/emulation/x", text, emulation_working_directory_filter=EMULATION_FOLDERS), {"General": True, "Ext": True, "Background": False})
+
+    def test_abstract_reads_true_and_false(self):
+        text = "[General]\nnetwork = N\n\n[Config On]\nabstract = TRUE\n\n[Config Commented]\n# abstract = true\n\n[Config Off]\nabstract = false\n\n[Config Plain]\n"
+        self.assertEqual(self.collect("examples/x", text, attribute="abstract"), {"General": False, "On": True, "Commented": True, "Off": False, "Plain": False})
 
     def test_a_config_keeps_the_flag_it_is_given(self):
         project = SimulationProject(name="inet", root_folder=self.folder.name, emulation_working_directory_filter=EMULATION_FOLDERS)
