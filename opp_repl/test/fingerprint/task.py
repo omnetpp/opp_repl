@@ -37,10 +37,43 @@ all_fingerprint_ingredients_append_args = {
              "--**.fadeOutMode=\"animationTime\"",
              "--**.signalAnimationSpeedChangeTimeMode=\"animationTime\""}}
 
-# The result files are off (no_result_files_append_args), so no result reaches the fingerprint: Envir gives
-# a result to the fingerprint calculator only when it records the result. The statistics only use CPU time,
-# for example about half of the time of a release run of examples/mrp LargeNetworkWithTraffic.
+# Unless a run checks results (see get_result_files_append_args()), the result files are off, so no result reaches
+# the fingerprint: Envir gives a result to the fingerprint calculator only when it records the result. The statistics
+# only use CPU time, for example about half of the time of a release run of examples/mrp LargeNetworkWithTraffic.
 no_statistics_append_args = ["--**.statistic-recording=false"]
+
+def get_fingerprint_result_folder(simulation_task, sim_time_limit):
+    """
+    Returns the folder of the result files of a fingerprint run that checks results: ``results/<store file>/<run>``
+    next to the file of the store that holds the run (the first file for a run that it does not hold), as Simu5G's
+    fingerprint runner has it. ``<run>`` is made of the working directory, the ini file, the config, the run and the
+    limit, each character that is not a letter, a digit or ``_`` replaced, as the runner does.
+    """
+    simulation_config = simulation_task.simulation_config
+    correct_fingerprint_store = get_correct_fingerprint_store(simulation_config.simulation_project)
+    entries = correct_fingerprint_store.filter_entries(ingredients=None, working_directory=simulation_config.working_directory, ini_file=simulation_config.ini_file,
+                                                       config=simulation_config.config, run_number=simulation_task.run_number)
+    store_file_path = correct_fingerprint_store.get_entry_file(entries[0]).path if entries else correct_fingerprint_store.file_names[0]
+    # the limit is part of the name: two limits of a run are two simulations, which may run at the same time
+    run_name = f"{simulation_config.working_directory} -f {simulation_config.ini_file} -c {simulation_config.config} -r {simulation_task.run_number} --sim-time-limit={sim_time_limit}"
+    run_name = re.sub(r"[\W]+", "_", run_name.replace("/", "_"))
+    return os.path.join(os.path.dirname(store_file_path), "results", os.path.basename(store_file_path), run_name)
+
+def get_result_files_append_args(simulation_task, ingredients_list, sim_time_limit):
+    """
+    Returns the opp_run arguments of the result files of a fingerprint run. A run that checks no result, that is,
+    whose ingredients have none of OMNeT++'s letters ``s`` (scalars), ``z`` (statistics) and ``v`` (vectors), records
+    no result file (:py:data:`no_result_files_append_args`). Otherwise ``s`` or ``z`` turns the scalar file on and
+    ``v`` the vector file, with the main switches ``record-scalar-results`` and ``record-vector-results``, so that the
+    results reach the fingerprint. The files go into the folder of the run (:py:func:`get_fingerprint_result_folder`)
+    and stay there after the run, as with Simu5G's fingerprint runner.
+    """
+    scalars = any("s" in ingredients or "z" in ingredients for ingredients in ingredients_list)
+    vectors = any("v" in ingredients for ingredients in ingredients_list)
+    if not scalars and not vectors:
+        return no_result_files_append_args
+    return [f"--record-scalar-results={str(scalars).lower()}", f"--record-vector-results={str(vectors).lower()}", "--record-eventlog=false",
+            "--result-dir=" + get_fingerprint_result_folder(simulation_task, sim_time_limit)]
 
 def get_ingredients_append_args(ingredients):
     global all_fingerprint_ingredients_append_args
@@ -210,7 +243,10 @@ class FingerprintTestTask(SimulationTestTask):
         return FingerprintTestTaskResult(task=self, simulation_task_result=simulation_task_result, expected_fingerprint=expected_fingerprint, calculated_fingerprint=calculated_fingerprint, result=result, expected_result=expected_result, reason=reason, error_message=error_message)
 
     def get_append_args(self, simulation_project, fingerprint_arg):
-        return ["--fingerprint", fingerprint_arg, *no_result_files_append_args, *no_statistics_append_args]
+        # the fingerprint argument names the ingredients of the run: of this task, or of each task of a group
+        ingredients_list = [fingerprint.split("/", 1)[1] for fingerprint in fingerprint_arg.split(",")]
+        result_files_append_args = no_result_files_append_args if self is None else get_result_files_append_args(self.simulation_task, ingredients_list, self.sim_time_limit)
+        return ["--fingerprint", fingerprint_arg, *result_files_append_args, *no_statistics_append_args]
 
 class FingerprintTestGroupTask(MultipleTestTasks):
     def __init__(self, sim_time_limit=None, **kwargs):
@@ -696,7 +732,8 @@ class FingerprintUpdateTask(SimulationUpdateTask):
         ingredients_append_args = set()
         for ingredients in self.ingredients_list:
             ingredients_append_args = ingredients_append_args.union(get_ingredients_append_args(ingredients))
-        fingerprint_append_args = ["--fingerprint", fingerprint_arg, *no_result_files_append_args, *no_statistics_append_args] + sorted(ingredients_append_args)
+        result_files_append_args = get_result_files_append_args(self.simulation_task, self.ingredients_list, self.simulation_task.sim_time_limit)
+        fingerprint_append_args = ["--fingerprint", fingerprint_arg, *result_files_append_args, *no_statistics_append_args] + sorted(ingredients_append_args)
         simulation_task_result = self.simulation_task.run_protected(output_stream=output_stream, append_args=fingerprint_append_args + self.run_append_args + append_args, **kwargs)
         if simulation_task_result.result == "SKIP":
             # the simulation did not run, for example because its feature is disabled: nothing to record

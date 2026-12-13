@@ -235,6 +235,22 @@ When a simulation has fingerprint entries for several ingredient sets, they are
 grouped by `sim_time_limit` and checked in a single simulation run for
 efficiency.
 
+#### Result files
+
+A fingerprint run writes no result file, unless an ingredient checks results:
+OMNeT++'s letters `s` (scalars), `z` (statistics) and `v` (vectors).  OMNeT++
+gives a result to the fingerprint only when it records it, so `s` or `z` turns
+the scalar file on (`--record-scalar-results=true`) and `v` the vector file.
+The files go into a folder of the run next to the store file that holds the run,
+as with Simu5G's former fingerprint runner, and stay there after the run:
+
+```
+tests/fingerprint/results/simulations.yaml/simulations_lte_demo_f_omnetpp_ini_c_CBR_DL_r_0_sim_time_limit_5s/
+```
+
+The name is made of the working directory, the ini file, the config, the run
+and the limit.  The ini file decides which results are recorded, as in any run.
+
 ### Testing against a shorter (or longer) stored baseline
 
 The store can hold fingerprints for the same simulation at several

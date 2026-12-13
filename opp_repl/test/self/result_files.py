@@ -8,12 +8,15 @@ it records the arguments of the run, or it writes the result files and gives an 
 
 import importlib
 import io
+import json
 import os
 import tempfile
 import types
 import unittest
 
 from opp_repl.simulation.config import SimulationConfig
+from opp_repl.simulation.fingerprint import Fingerprint
+from opp_repl.simulation.task import SimulationTask
 from opp_repl.simulation.project import SimulationProject
 from opp_repl.test.sanitizer import SanitizerTestTask
 from opp_repl.test.simulation import no_result_files_append_args
@@ -21,7 +24,8 @@ from opp_repl.test.smoke import SmokeTestTask
 from opp_repl.test.statistical import StatisticalResultsUpdateTask, StatisticalTestTask
 
 # the package attribute opp_repl.test.fingerprint is not this package after the star imports
-FingerprintTestTask = importlib.import_module("opp_repl.test.fingerprint.task").FingerprintTestTask
+fingerprint_task = importlib.import_module("opp_repl.test.fingerprint.task")
+FingerprintTestTask = fingerprint_task.FingerprintTestTask
 no_statistics_append_args = importlib.import_module("opp_repl.test.fingerprint.task").no_statistics_append_args
 speed_test_append_args = importlib.import_module("opp_repl.test.speed.task")._speed_test_append_args
 
@@ -109,6 +113,63 @@ class StatisticalResultFilesTestCase(unittest.TestCase):
     def test_statistical_update_after_an_error(self):
         self.simulation_config.simulation_project.statistics_folder = "statistics"
         self.assertEqual(self._run(StatisticalResultsUpdateTask(simulation_config=self.simulation_config, run_number=0), "ERROR"), ["General-#0.vec"])
+
+class FingerprintResultFilesTestCase(unittest.TestCase):
+    """
+    A fingerprint run that checks results (an ingredient with s, z or v) records them, as Simu5G's fingerprint runner
+    does: in a folder of the run, results/<store file>/<run> next to the file of the store that holds the run.
+    """
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = folder.name
+        os.makedirs(os.path.join(self.root, "tests", "fingerprint"))
+        entry = {"working_directory": "simulations/lte/demo", "ini_file": "omnetpp.ini", "config": "CBR-DL", "run_number": 0, "sim_time_limit": "5s",
+                 "test_result": "PASS", "ingredients": "sz", "fingerprint": "eae8-5893", "itervars": "$repetition==0"}
+        for name, entries in [("simulations.json", []), ("simulations_d2d.json", [dict(entry, config="D2D")])]:
+            with open(os.path.join(self.root, "tests", "fingerprint", name), "w") as file:
+                json.dump(entries, file)
+        simulation_project = SimulationProject(name="demo", root_folder=self.root,
+                                               test_parameters={"fingerprint": {"store": ["tests/fingerprint/simulations.json", "tests/fingerprint/simulations_d2d.json"]}})
+        self.make_task = lambda config: SimulationTask(simulation_config=SimulationConfig(simulation_project, "simulations/lte/demo", "omnetpp.ini", config), run_number=0, sim_time_limit="5s")
+
+    def get_test_append_args(self, config, fingerprint_arg):
+        task = fingerprint_task.FingerprintTestTask(simulation_task=self.make_task(config), sim_time_limit="5s", ingredients="sz", fingerprint=Fingerprint("eae8-5893", "sz"))
+        return task.get_append_args(None, fingerprint_arg)
+
+    def get_result_folder(self, store_file, name):
+        return os.path.join(self.root, "tests", "fingerprint", "results", store_file, name)
+
+    def test_a_run_that_checks_no_result_records_no_result_file(self):
+        self.assertEqual(self.get_test_append_args("CBR-DL", "abcd-1234/tplx,1234-abcd/~tNl"),
+                         ["--fingerprint", "abcd-1234/tplx,1234-abcd/~tNl", *no_result_files_append_args, *no_statistics_append_args])
+
+    def test_a_run_that_checks_scalars_records_the_scalar_file_in_the_folder_of_the_run(self):
+        # the run is in no file of the store: the folder of the first file
+        self.assertEqual(self.get_test_append_args("CBR-DL", "abcd-1234/tplx,eae8-5893/sz"),
+                         ["--fingerprint", "abcd-1234/tplx,eae8-5893/sz", "--record-scalar-results=true", "--record-vector-results=false", "--record-eventlog=false",
+                          "--result-dir=" + self.get_result_folder("simulations.json", "simulations_lte_demo_f_omnetpp_ini_c_CBR_DL_r_0_sim_time_limit_5s"), *no_statistics_append_args])
+
+    def test_the_folder_is_next_to_the_file_of_the_store_that_holds_the_run(self):
+        self.assertIn("--result-dir=" + self.get_result_folder("simulations_d2d.json", "simulations_lte_demo_f_omnetpp_ini_c_D2D_r_0_sim_time_limit_5s"),
+                      self.get_test_append_args("D2D", "eae8-5893/sz"))
+
+    def test_a_run_that_checks_vectors_records_the_vector_file(self):
+        append_args = self.get_test_append_args("CBR-DL", "abcd-1234/tplxv")
+        self.assertIn("--record-scalar-results=false", append_args)
+        self.assertIn("--record-vector-results=true", append_args)
+
+    def test_an_update_records_the_results_that_it_checks(self):
+        run_kwargs = {}
+        simulation_task = self.make_task("D2D")
+        def run_protected(**kwargs):
+            run_kwargs.update(kwargs)
+            return types.SimpleNamespace(result="SKIP", reason="stub")
+        simulation_task.run_protected = run_protected
+        fingerprint_task.FingerprintUpdateTask(simulation_task=simulation_task, ingredients_list=["tplx", "sz"]).run_protected(output_stream=io.StringIO())
+        self.assertEqual(run_kwargs["append_args"][:7], ["--fingerprint", "0000-0000/tplx,0000-0000/sz", "--record-scalar-results=true", "--record-vector-results=false", "--record-eventlog=false",
+                                                         "--result-dir=" + self.get_result_folder("simulations_d2d.json", "simulations_lte_demo_f_omnetpp_ini_c_D2D_r_0_sim_time_limit_5s"),
+                                                         *no_statistics_append_args])
 
 if __name__ == "__main__":
     unittest.main()
