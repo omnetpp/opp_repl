@@ -8,6 +8,8 @@ SimulationProject(
     static_libraries=["simu5g"],
     ned_folders=["src", "simulations", "emulation", "showcases", "tutorials"],
     ini_file_folders=["simulations", "emulation", "showcases", "tutorials", "tests/fingerprint"],
+    # Simu5G's emulation configs (under emulation/) have no "# emulation = true" directive
+    emulation_working_directory_filter=r"^emulation(/|$)",
     image_folders=["images"],
     include_folders=["src"],
     cpp_folders=["src"],
