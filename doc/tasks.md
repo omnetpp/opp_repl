@@ -146,8 +146,12 @@ number, the build mode, and a set of optional overrides:
 
 A simulation task is **bounded** when something will eventually stop it —
 a finite `sim-time-limit`, `cpu-time-limit`, or `real-time-limit` in the
-INI file, or an explicit `bounded` marker.  Otherwise it is **unbounded**
-and may run forever.
+INI file, or an explicit `# bounded = true` marker.  Otherwise it is
+**unbounded** and may run forever.  The marker is inherited as the options
+are (from a config that the config extends, or from `[General]`), and
+`# bounded = false` makes a config with a time limit unbounded.  Its value
+is `true` or `false`, in lower case; another value is an error that names
+the file and the line.
 
 By default `SimulationTask.run()` and `MultipleSimulationTasks.run()`
 **skip** unbounded tasks (the result is `SKIP` with a "task is unbounded"

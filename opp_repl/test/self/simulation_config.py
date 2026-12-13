@@ -2,8 +2,8 @@
 """
 Tests which simulation configs are emulation configs: those whose section in the ini file says
 ``# emulation = true``, and those whose working directory the ``emulation_working_directory_filter`` of their
-project matches. Also tests how the ini file reader reads ``abstract``, and that it stops at a value of either
-directive other than true or false.
+project matches. Also tests how the ini file reader reads ``abstract`` and ``bounded``, and that it stops at a value
+of these directives other than true or false.
 
 The tests build and run no simulation.
 """
@@ -78,11 +78,17 @@ class EmulationConfigTestCase(unittest.TestCase):
         text = "[General]\nnetwork = N\n\n[Config On]\nabstract = true\n\n[Config Commented]\n# abstract = true\n\n[Config Off]\nabstract = false\n\n[Config Plain]\n"
         self.assertEqual(self.collect("examples/x", text, attribute="abstract"), {"General": False, "On": True, "Commented": True, "Off": False, "Plain": False})
 
+    def test_bounded_reads_true_and_false(self):
+        # without the directive, a time limit makes a config bounded
+        text = ("[General]\nnetwork = N\n\n[Config Limited]\nsim-time-limit = 1s\n\n[Config Unlimited]\n\n"
+                "[Config On]\n# bounded = true\n\n[Config Off]\nsim-time-limit = 1s\n# bounded = false\n")
+        self.assertEqual(self.collect("examples/x", text, attribute="bounded"), {"General": False, "Limited": True, "Unlimited": False, "On": True, "Off": False})
+
     def test_a_value_other_than_true_or_false_is_an_error(self):
         # as in OMNeT++, the case of the letters matters: TRUE is no value
         for directive, value in [("abstract", "1"), ("abstract", "yes"), ("abstract", '"true"'), ("abstract", ""), ("abstract", "TRUE"),
                                  ("# abstract", "ture"), ("# emulation", "yes"), ("#emulation", "on"), ("# emulation", ""),
-                                 ("# emulation", "True"), ("# emulation", "FALSE")]:
+                                 ("# emulation", "True"), ("# emulation", "FALSE"), ("# bounded", "TRUE"), ("# bounded", "yes"), ("bounded", "1")]:
             with self.subTest(directive=directive, value=value):
                 text = f"[General]\nnetwork = N\n\n[Config A]\n{directive} = {value}\n"
                 with self.assertRaisesRegex(ValueError, r"omnetpp\.ini:5: .* must be true or false"):
