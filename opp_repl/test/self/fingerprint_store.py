@@ -802,6 +802,13 @@ class StoredRunsTestCase(StoreFileTestCase):
         results = list(fingerprint_task.get_fingerprint_test_results(tasks.run(output_stream=io.StringIO())))
         self.assertEqual([(result.task.ingredients, result.result) for result in results], [("tplx", "ERROR"), ("tplx", "ERROR"), ("tplx", "ERROR"), ("~tNl", "ERROR"), ("tplx", "ERROR"), ("tplx", "ERROR")])
 
+    def test_a_missing_store_file_stops_the_test(self):
+        # a stored-only test runs the runs of the store: with a file of it missing, it would test nothing of the file
+        project = SimulationProject(name="fingerprint_store_test", root_folder=self.folder.name, test_parameters={"fingerprint": {"store": ["store.json", "missing.yaml"]}})
+        project.get_simulation_configs = self.project.get_simulation_configs
+        with self.assertRaisesRegex(formats.FingerprintStoreError, r"^Fingerprint store file not found: .*/missing\.yaml$"):
+            fingerprint_task.get_fingerprint_test_tasks(simulation_project=project, stored_only=True, build=False, concurrent=False)
+
     def make_project_with_disabled_feature(self):
         """The project of the store, in which the feature FeatureB, which owns examples/b, is disabled."""
         os.makedirs(self.get_path("examples"))

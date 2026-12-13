@@ -536,6 +536,12 @@ def get_fingerprint_test_tasks(stored_only=False, tag_filter=None, exclude_tag_f
     def get_tasks(**kwargs):
         kwargs["simulation_project"] = kwargs.get("simulation_project") or get_default_simulation_project()
         correct_fingerprint_store = get_correct_fingerprint_store(kwargs.get("baseline_simulation_project") or kwargs["simulation_project"])
+        if stored_only:
+            # the test runs the runs of the store: a file of the store that is not there would leave its runs out
+            # without a word, for example after a wrong path in the .opp file (an update creates a missing file)
+            missing_file_names = [file_name for file_name in correct_fingerprint_store.file_names if not os.path.exists(file_name)]
+            if missing_file_names:
+                raise FingerprintStoreError("Fingerprint store file not found: " + ", ".join(missing_file_names))
         # the runs of the store, or the runs of the configs that the collection finds
         multiple_simulation_tasks = get_stored_simulation_tasks(correct_fingerprint_store, **kwargs) if stored_only else get_simulation_tasks(**kwargs)
         simulation_tasks = multiple_simulation_tasks.tasks

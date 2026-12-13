@@ -87,6 +87,10 @@ run is not checked either: a stored run of an abstract config, an emulation
 config or a config with another user interface runs as well, with Cmdenv.
 Such a run belongs out of the store.
 
+A file of the store that does not exist stops the test before it starts, with
+`Fingerprint store file not found: <path>`, instead of leaving the runs of the
+file out.  An update creates the missing file.
+
 The filters select among the stored runs: `filter`, `working_directory_filter`,
 `ini_file_filter`, `config_filter` and their `exclude_` forms select by the key,
 `run_number` and `run_number_filter` by the run number or the
