@@ -73,6 +73,8 @@ class CompareSimulationsTaskResult(TaskResult):
     Fingerprint trajectory::
 
         r.fingerprint_trajectory_comparison_result   # "IDENTICAL" or "DIVERGENT"
+        r.final_fingerprint_comparison_result         # "IDENTICAL" or "DIFFERENT"
+        r.final_fingerprint_1, r.final_fingerprint_2  # the fingerprints at the end of the runs
         r.fingerprint_trajectory_divergence_position  # divergence event or None
         r.fingerprint_trajectory_divergence_position.get_description()
         r.print_divergence_position_cause_chain()
@@ -91,9 +93,10 @@ class CompareSimulationsTaskResult(TaskResult):
         r.print_different_statistical_results(include_relative_errors=True,
                                               include_absolute_errors=True)
     """
-    def __init__(self, multiple_task_results=None, **kwargs):
+    def __init__(self, multiple_task_results=None, ingredients=None, **kwargs):
         super().__init__(expected_result="IDENTICAL", **kwargs)
         self.multiple_task_results = multiple_task_results
+        self.ingredients = ingredients
         self.output_files_removed = False
         if multiple_task_results and multiple_task_results.result == "DONE":
             self.multiple_tasks = multiple_task_results.multiple_tasks
@@ -113,10 +116,12 @@ class CompareSimulationsTaskResult(TaskResult):
                 else:
                     self.fingerprint_trajectory_comparison_result = "IDENTICAL"
                     self.fingerprint_trajectory_comparison_color = COLOR_GREEN
+                self._compute_final_fingerprint_verdict()
             else:
                 self.fingerprint_trajectory_divergence_position = None
                 self.fingerprint_trajectory_comparison_result = None
                 self.fingerprint_trajectory_comparison_color = None
+                self._clear_final_fingerprint_verdict()
 
             if self.task.compare_eventlog:
                 self._compute_eventlog_verdict(**self.multiple_tasks.kwargs)
@@ -159,6 +164,7 @@ class CompareSimulationsTaskResult(TaskResult):
             self.fingerprint_trajectory_divergence_position = None
             self.fingerprint_trajectory_comparison_result = None
             self.fingerprint_trajectory_comparison_color = None
+            self._clear_final_fingerprint_verdict()
             self.eventlog_divergence_position = None
             self.eventlog_comparison_result = None
             self.eventlog_comparison_color = None
@@ -191,6 +197,12 @@ class CompareSimulationsTaskResult(TaskResult):
             fingerprint_trajectory_divergence_description = f"\nFingerprint trajectory comparison result: {self.fingerprint_trajectory_comparison_color}{self.fingerprint_trajectory_comparison_result}{COLOR_RESET}"
         else:
             fingerprint_trajectory_divergence_description = ""
+        if self.final_fingerprint_comparison_result == "DIFFERENT":
+            final_fingerprint_description = f"\nFinal fingerprint comparison result: {self.final_fingerprint_comparison_color}{self.final_fingerprint_comparison_result}{COLOR_RESET}, {self.final_fingerprint_1} and {self.final_fingerprint_2}"
+        elif self.final_fingerprint_comparison_result:
+            final_fingerprint_description = f"\nFinal fingerprint comparison result: {self.final_fingerprint_comparison_color}{self.final_fingerprint_comparison_result}{COLOR_RESET}"
+        else:
+            final_fingerprint_description = ""
         if self.eventlog_divergence_position:
             eventlog_divergence_description = f"\nEventlog comparison result: {self.eventlog_comparison_color}{self.eventlog_comparison_result}{COLOR_RESET}\n{self.eventlog_divergence_position.get_description()}"
         elif self.eventlog_comparison_result:
@@ -231,7 +243,7 @@ class CompareSimulationsTaskResult(TaskResult):
             module_image_description = f"\nModule image comparison result: {self.module_image_comparison_color}{self.module_image_comparison_result}{COLOR_RESET}"
         else:
             module_image_description = ""
-        return TaskResult.__repr__(self) + "\n" + stdout_trajectory_divergence_description + fingerprint_trajectory_divergence_description + eventlog_divergence_description + statistical_desription + chart_description + module_image_description
+        return TaskResult.__repr__(self) + "\n" + stdout_trajectory_divergence_description + fingerprint_trajectory_divergence_description + final_fingerprint_description + eventlog_divergence_description + statistical_desription + chart_description + module_image_description
 
     def recompare(self, **kwargs):
         """Re-run the comparison with new filter parameters.
@@ -406,6 +418,11 @@ class CompareSimulationsTaskResult(TaskResult):
                 self.result = "DIVERGENT"
             self.color = COLOR_YELLOW
             self.reason = self.reason + ", different fingerprint trajectories"
+        if self.final_fingerprint_comparison_result == "DIFFERENT":
+            if self.result == "IDENTICAL":
+                self.result = "DIFFERENT"
+            self.color = COLOR_YELLOW
+            self.reason = self.reason + ", different final fingerprints"
         if self.eventlog_comparison_result == "DIVERGENT":
             if self.result == "IDENTICAL":
                 self.result = "DIVERGENT"
@@ -545,6 +562,42 @@ class CompareSimulationsTaskResult(TaskResult):
         stdout_trajectory_1 = self.multiple_task_results.results[0].get_stdout_trajectory(filter=stdout_filter, exclude_filter=exclude_stdout_filter)
         stdout_trajectory_2 = self.multiple_task_results.results[1].get_stdout_trajectory(filter=stdout_filter, exclude_filter=exclude_stdout_filter)
         return find_stdout_trajectory_divergence_position(stdout_trajectory_1, stdout_trajectory_2)
+
+    def _compute_final_fingerprint_verdict(self):
+        # The trajectory holds the fingerprints that the eventlog records at the start of each event. The fingerprint
+        # at the end of a run, after finish(), also covers the results recorded in finish(), which are most scalars and
+        # statistics, and the events of a run that goes on after the other one ends.
+        self.final_fingerprint_1, self.final_fingerprint_2 = (self._get_final_fingerprint(simulation_task_result) for simulation_task_result in self.multiple_task_results.results)
+        if self.final_fingerprint_1 == self.final_fingerprint_2:
+            self.final_fingerprint_comparison_result = "IDENTICAL"
+            self.final_fingerprint_comparison_color = COLOR_GREEN
+        else:
+            self.final_fingerprint_comparison_result = "DIFFERENT"
+            self.final_fingerprint_comparison_color = COLOR_YELLOW
+
+    def _clear_final_fingerprint_verdict(self):
+        self.final_fingerprint_1 = None
+        self.final_fingerprint_2 = None
+        self.final_fingerprint_comparison_result = None
+        self.final_fingerprint_comparison_color = None
+
+    def _get_final_fingerprint(self, simulation_task_result):
+        """
+        Returns the fingerprint that a side calculated at the end of its run. Cmdenv reports it in its output, which
+        goes into the stdout file when the comparison of the stdout redirects the output there.
+        """
+        if self.task.compare_stdout:
+            simulation_config = simulation_task_result.task.simulation_config
+            file_path = simulation_config.simulation_project.get_full_path(simulation_config.working_directory + "/" + simulation_task_result.stdout_file_path)
+            with open(file_path) as file:
+                # one line near the end of a file that can be long
+                output = "".join(line for line in file if "Fingerprint" in line)
+        else:
+            output = simulation_task_result.subprocess_result.stdout + simulation_task_result.subprocess_result.stderr
+        fingerprint = find_calculated_fingerprint(output, self.ingredients)
+        if fingerprint is None:
+            raise Exception(f"The final fingerprint with ingredients {self.ingredients} is not found in the output of {simulation_task_result.task.get_parameters_string()}")
+        return fingerprint
 
     def _find_fingerprint_trajectory_divergence_position(self, **kwargs):
         fingerprint_trajectory_1 = self.multiple_task_results.results[0].get_fingerprint_trajectory().get_unique()
@@ -730,7 +783,7 @@ class CompareSimulationsTask(Task):
                                + (["--bin-recording=false"] if not scalars else []) + ["--param-recording=false"])
         append_args = append_args + stdout_args + eventlog_args + statistics_args + ["--fingerprint=0000-0000/" + ingredients] + get_ingredients_append_args(ingredients)
         multiple_task_results = self.multiple_simulation_tasks.run(context=context, append_args=append_args, **kwargs)
-        return self.task_result_class(multiple_task_results=multiple_task_results, task=self, result=multiple_task_results.result, color=multiple_task_results.color)
+        return self.task_result_class(multiple_task_results=multiple_task_results, ingredients=ingredients, task=self, result=multiple_task_results.result, color=multiple_task_results.color)
 
 class MultipleCompareSimulationsTaskResults(MultipleTaskResults):
     def __init__(self, possible_results=["IDENTICAL", "DIVERGENT", "DIFFERENT", "SKIP", "CANCEL", "ERROR"], possible_result_colors=[COLOR_GREEN, COLOR_YELLOW, COLOR_YELLOW, COLOR_CYAN, COLOR_CYAN, COLOR_RED], **kwargs):

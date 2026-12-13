@@ -333,25 +333,20 @@ class FingerprintTrajectoryTestTaskResult(TestTaskResult):
         # TODO
         pass
 
-def get_calculated_fingerprint(simulation_result, ingredients):
-    stdout = simulation_result.subprocess_result.stdout
-    stderr = simulation_result.subprocess_result.stderr
+def find_calculated_fingerprint(output, ingredients):
+    """
+    Returns the fingerprint with the given ingredients that Cmdenv reports in its output at the end of a run, after
+    finish() ("Fingerprint successfully verified: ..." or "Fingerprint mismatch! calculated: ..."), or None.
+    """
     # the whole ingredient string: ~tNl must not match the value of ~tNlb in the same run
     ingredients_pattern = re.escape(ingredients) + r"(?![\w~])"
-    match = re.search(r"Fingerprint successfully verified:.*? ([0-9a-f]{4}-[0-9a-f]{4})/" + ingredients_pattern, stdout)
-    if match:
-        value = match.groups()[0]
-    else:
-        match = re.search(r"Fingerprint mismatch! calculated:.*? ([0-9a-f]{4}-[0-9a-f]{4})/" + ingredients_pattern + ".*expected", stdout)
-        if match:
-            value = match.groups()[0]
-        else:
-            match = re.search(r"Fingerprint mismatch! calculated:.*? ([0-9a-f]{4}-[0-9a-f]{4})/" + ingredients_pattern + ".*expected", stderr)
-            if match:
-                value = match.groups()[0]
-            else:
-                return None
-    return Fingerprint(value, ingredients)
+    match = (re.search(r"Fingerprint successfully verified:.*? ([0-9a-f]{4}-[0-9a-f]{4})/" + ingredients_pattern, output)
+             or re.search(r"Fingerprint mismatch! calculated:.*? ([0-9a-f]{4}-[0-9a-f]{4})/" + ingredients_pattern + ".*expected", output))
+    return Fingerprint(match.group(1), ingredients) if match else None
+
+def get_calculated_fingerprint(simulation_result, ingredients):
+    return (find_calculated_fingerprint(simulation_result.subprocess_result.stdout, ingredients)
+            or find_calculated_fingerprint(simulation_result.subprocess_result.stderr, ingredients))
 
 def get_time_limit_error_reason(simulation_result):
     """

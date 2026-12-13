@@ -5,7 +5,8 @@ or across a sequence of commits.  The comparison can check up to five
 aspects of each simulation run:
 
 - **stdout trajectory** (default on) — line-by-line diff of stdout
-- **fingerprint trajectory** (default on) — cumulative event-by-event hash
+- **fingerprint trajectory** (default on) — cumulative event-by-event hash,
+  and the hash at the end of the run, after `finish()`
 - **scalar statistics** (default on) — `.sca` results compared by name
 - **eventlog** (default off) — line-by-line diff of `.elog` files
 - **chart images** (default off) — pixel diff of every `.anf` chart on both sides
@@ -351,6 +352,19 @@ event is the one that behaved differently.
 
 ```python
 r.fingerprint_trajectory_comparison_result   # "IDENTICAL" or "DIVERGENT"
+```
+
+The trajectory holds the fingerprints of the events, so it misses what happens
+after the last event: the results recorded in `finish()`, which are most
+scalars and statistics (ingredients `s` and `z`), and the events of a run that
+goes on after the other one ends. The comparison therefore also compares the
+fingerprints that the two runs calculate at their end, after `finish()`. When
+they differ, the result is DIFFERENT, with the reason "different final
+fingerprints":
+
+```python
+r.final_fingerprint_comparison_result         # "IDENTICAL" or "DIFFERENT"
+r.final_fingerprint_1, r.final_fingerprint_2  # the fingerprints at the end of the runs
 ```
 
 When divergent:

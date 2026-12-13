@@ -13,6 +13,7 @@ import unittest
 
 from opp_repl.simulation.compare import _get_comparison_simulation_tasks, _remove_output_files, get_compare_simulations_tasks
 from opp_repl.simulation.config import SimulationConfig
+from opp_repl.simulation.fingerprint import Fingerprint, FingerprintTrajectory
 from opp_repl.simulation.project import SimulationProject
 
 def _make_project(name, root_folder, config_names):
@@ -138,6 +139,74 @@ class CompareRecordingTestCase(unittest.TestCase):
 
     def test_a_comparison_of_statistics_records_every_result(self):
         self.assertEqual(self.get_append_args("tplx", compare_statistics=True), [])
+
+class CompareFinalFingerprintTestCase(unittest.TestCase):
+    """
+    A comparison of fingerprints also compares the fingerprints at the end of the two runs, after finish(): the
+    trajectory, which holds the fingerprints of the events, misses the results recorded in finish().
+    """
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+
+    def make_compare_task(self, **kwargs):
+        simulation_project_1 = _make_project("demo", os.path.join(self.folder, "one"), ["General"])
+        simulation_project_2 = _make_project("demo", os.path.join(self.folder, "two"), ["General"])
+        tasks_1, tasks_2 = _get_comparison_simulation_tasks(simulation_project_1=simulation_project_1, simulation_project_2=simulation_project_2, run_number=0)
+        compare_task, = get_compare_simulations_tasks(tasks_1, tasks_2, build=False, compare_statistics=False, **kwargs).tasks
+        return compare_task
+
+    def make_side(self, simulation_task, trajectory, output):
+        """A side that ran: the fingerprints of its events, and its output with the fingerprint at the end of the run."""
+        fingerprints = [Fingerprint(value, "tplxsz") for value in trajectory]
+        return types.SimpleNamespace(task=simulation_task, stdout_file_path=simulation_task.stdout_file_path,
+                                     get_fingerprint_trajectory=lambda: FingerprintTrajectory(None, "tplxsz", fingerprints, list(range(len(fingerprints)))),
+                                     subprocess_result=types.SimpleNamespace(stdout=output, stderr=""))
+
+    def compare(self, final_1, final_2, trajectory_1=["0000-0001", "0000-0002"], trajectory_2=["0000-0001", "0000-0002"]):
+        compare_task = self.make_compare_task(compare_stdout=False)
+        sides = [self.make_side(simulation_task, trajectory, f"\n<!> Fingerprint mismatch! calculated: {final}/tplxsz, expected: 0000-0000/tplxsz\n\n")
+                 for simulation_task, trajectory, final in zip(compare_task.multiple_simulation_tasks.tasks, [trajectory_1, trajectory_2], [final_1, final_2])]
+        multiple_task_results = types.SimpleNamespace(result="DONE", color="", multiple_tasks=types.SimpleNamespace(kwargs={}), results=sides)
+        return compare_task.task_result_class(task=compare_task, multiple_task_results=multiple_task_results, ingredients="tplxsz", result="DONE")
+
+    def test_the_same_final_fingerprints_are_identical(self):
+        result = self.compare("1234-abcd", "1234-abcd")
+        self.assertEqual(result.result, "IDENTICAL")
+        self.assertEqual(result.final_fingerprint_comparison_result, "IDENTICAL")
+
+    def test_different_final_fingerprints_after_the_same_trajectory_are_different(self):
+        result = self.compare("1234-abcd", "5678-ef01")
+        self.assertEqual(result.fingerprint_trajectory_comparison_result, "IDENTICAL")
+        self.assertEqual(result.final_fingerprint_comparison_result, "DIFFERENT")
+        self.assertEqual((result.final_fingerprint_1, result.final_fingerprint_2), (Fingerprint("1234-abcd", "tplxsz"), Fingerprint("5678-ef01", "tplxsz")))
+        self.assertEqual(result.result, "DIFFERENT")
+        self.assertIn("different final fingerprints", result.reason)
+        self.assertIn("1234-abcd/tplxsz and 5678-ef01/tplxsz", repr(result))
+
+    def test_a_run_that_goes_on_after_the_other_one_ends_is_different(self):
+        # the trajectory of the second run is the first one and one more event
+        result = self.compare("1234-abcd", "5678-ef01", trajectory_2=["0000-0001", "0000-0002", "0000-0003"])
+        self.assertEqual(result.fingerprint_trajectory_comparison_result, "IDENTICAL")
+        self.assertEqual(result.result, "DIFFERENT")
+
+    def test_the_final_fingerprint_is_in_the_stdout_file_when_the_comparison_redirects_the_output(self):
+        compare_task = self.make_compare_task(compare_stdout=True)
+        result = compare_task.task_result_class(task=compare_task, ingredients="tplxsz", result="CANCEL")
+        simulation_task = compare_task.multiple_simulation_tasks.tasks[1]
+        file_path = os.path.join(self.folder, "two", "simulations", "demo", simulation_task.stdout_file_path)
+        os.makedirs(os.path.dirname(file_path))
+        with open(file_path, "w") as file:
+            file.write("** Event #1   t=1\n\n<!> Fingerprint mismatch! calculated: 5678-ef01/tplxsz, expected: 0000-0000/tplxsz\n\n")
+        self.assertEqual(result._get_final_fingerprint(self.make_side(simulation_task, [], "")), Fingerprint("5678-ef01", "tplxsz"))
+
+    def test_a_missing_final_fingerprint_is_an_error(self):
+        compare_task = self.make_compare_task(compare_stdout=False)
+        result = compare_task.task_result_class(task=compare_task, ingredients="tplxsz", result="CANCEL")
+        with self.assertRaisesRegex(Exception, "final fingerprint with ingredients tplxsz is not found"):
+            result._get_final_fingerprint(self.make_side(compare_task.multiple_simulation_tasks.tasks[0], [], "<!> Simulation time limit reached\n"))
 
 if __name__ == "__main__":
     unittest.main()
