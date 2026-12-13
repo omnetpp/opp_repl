@@ -42,6 +42,17 @@ all_fingerprint_ingredients_append_args = {
 # only use CPU time, for example about half of the time of a release run of examples/mrp LargeNetworkWithTraffic.
 no_statistics_append_args = ["--**.statistic-recording=false"]
 
+def checks_scalar_results(ingredients):
+    """
+    Tells if fingerprint ingredients check scalar results: OMNeT++'s letters ``s`` (scalars) and ``z`` (statistics,
+    which OMNeT++ records as scalars).
+    """
+    return "s" in ingredients or "z" in ingredients
+
+def checks_vector_results(ingredients):
+    """Tells if fingerprint ingredients check vector results: OMNeT++'s letter ``v``."""
+    return "v" in ingredients
+
 def get_fingerprint_result_folder(simulation_task, sim_time_limit):
     """
     Returns the folder of the result files of a fingerprint run that checks results: ``results/<store file>/<run>``
@@ -68,8 +79,8 @@ def get_result_files_append_args(simulation_task, ingredients_list, sim_time_lim
     results reach the fingerprint. The files go into the folder of the run (:py:func:`get_fingerprint_result_folder`)
     and stay there after the run, as with Simu5G's fingerprint runner.
     """
-    scalars = any("s" in ingredients or "z" in ingredients for ingredients in ingredients_list)
-    vectors = any("v" in ingredients for ingredients in ingredients_list)
+    scalars = any(checks_scalar_results(ingredients) for ingredients in ingredients_list)
+    vectors = any(checks_vector_results(ingredients) for ingredients in ingredients_list)
     if not scalars and not vectors:
         return no_result_files_append_args
     return [f"--record-scalar-results={str(scalars).lower()}", f"--record-vector-results={str(vectors).lower()}", "--record-eventlog=false",

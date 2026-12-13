@@ -103,5 +103,41 @@ class CompareOutputTestCase(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "keep_output"):
             result.recompare(stdout_filter="some")
 
+class CompareRecordingTestCase(unittest.TestCase):
+    """
+    A comparison records the results that its fingerprint ingredients check, because Envir gives a result to the
+    fingerprint calculator only when it records the result. Unless it compares statistics, it records no other result.
+    """
+
+    def get_append_args(self, ingredients, **kwargs):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        simulation_project = _make_project("demo", folder.name, ["General"])
+        tasks_1, tasks_2 = _get_comparison_simulation_tasks(simulation_project_1=simulation_project, simulation_project_2=simulation_project, run_number=0)
+        compare_task, = get_compare_simulations_tasks(tasks_1, tasks_2, build=False, compare_stdout=False, **kwargs).tasks
+        run_kwargs = {}
+        def run(**kwargs):
+            run_kwargs.update(kwargs)
+            return types.SimpleNamespace(result="CANCEL", color="")
+        compare_task.multiple_simulation_tasks.run = run
+        compare_task.run_protected(ingredients=ingredients)
+        self.assertIn("--fingerprint=0000-0000/" + ingredients, run_kwargs["append_args"])
+        return [arg for arg in run_kwargs["append_args"] if arg.endswith("-recording=false")]
+
+    def test_a_comparison_that_checks_no_result_records_no_result(self):
+        self.assertEqual(self.get_append_args("tplx", compare_statistics=False),
+                         ["--scalar-recording=false", "--vector-recording=false", "--bin-recording=false", "--param-recording=false"])
+
+    def test_a_comparison_that_checks_scalars_records_the_scalars_with_their_bins(self):
+        for ingredients in ["tplxs", "tplxz", "tplxsz"]:
+            with self.subTest(ingredients=ingredients):
+                self.assertEqual(self.get_append_args(ingredients, compare_statistics=False), ["--vector-recording=false", "--param-recording=false"])
+
+    def test_a_comparison_that_checks_vectors_records_the_vectors(self):
+        self.assertEqual(self.get_append_args("tplxv", compare_statistics=False), ["--scalar-recording=false", "--bin-recording=false", "--param-recording=false"])
+
+    def test_a_comparison_of_statistics_records_every_result(self):
+        self.assertEqual(self.get_append_args("tplx", compare_statistics=True), [])
+
 if __name__ == "__main__":
     unittest.main()

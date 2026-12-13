@@ -717,7 +717,17 @@ class CompareSimulationsTask(Task):
         # Express mode is much faster, but skips per-event log output that
         # stdout trajectory comparison needs.
         stdout_args = ["--cmdenv-express-mode=false", "--cmdenv-log-prefix=%l %C%<: ", "--cmdenv-redirect-output=true"] if self.compare_stdout else []
-        statistics_args = [] if self.compare_statistics else ["--scalar-recording=false", "--vector-recording=false", "--bin-recording=false", "--param-recording=false"]
+        # Envir gives a result to the fingerprint calculator only when it records the result, so the results that the
+        # ingredients check stay on. Without a comparison of statistics the other results are off, for speed. The bins
+        # stay on with the scalars: OMNeT++ sets up the bins of a histogram that still collects its first values only
+        # when it records the bins, and z checks the bins. Parameters are in no ingredient.
+        if self.compare_statistics:
+            statistics_args = []
+        else:
+            scalars = checks_scalar_results(ingredients)
+            vectors = checks_vector_results(ingredients)
+            statistics_args = ((["--scalar-recording=false"] if not scalars else []) + (["--vector-recording=false"] if not vectors else [])
+                               + (["--bin-recording=false"] if not scalars else []) + ["--param-recording=false"])
         append_args = append_args + stdout_args + eventlog_args + statistics_args + ["--fingerprint=0000-0000/" + ingredients] + get_ingredients_append_args(ingredients)
         multiple_task_results = self.multiple_simulation_tasks.run(context=context, append_args=append_args, **kwargs)
         return self.task_result_class(multiple_task_results=multiple_task_results, task=self, result=multiple_task_results.result, color=multiple_task_results.color)

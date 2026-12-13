@@ -272,7 +272,11 @@ the task is re-run.
 Disabling an axis also disables the simulation-side recording it would
 otherwise force on:
 
-- `compare_statistics=False` skips the simulation's statistics recording.
+- `compare_statistics=False` skips the simulation's statistics recording,
+  except the results that the fingerprint ingredients check: OMNeT++ gives a
+  result to the fingerprint only when it records the result. With `s` or `z`
+  in the ingredients the scalars stay on (with the bins of their histograms,
+  which `z` checks), with `v` the vectors.
 - `compare_stdout=False` lets `cmdenv-express-mode` keep its default; only
   when stdout comparison is on does opp_repl force express mode off so
   individual event lines reach the captured stdout.
