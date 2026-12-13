@@ -134,7 +134,7 @@ class MultipleSimulationTestTasks(MultipleTestTasks):
         return ((self.simulation_project.get_name() + " ") if self.simulation_project else "") + super().get_description()
 
     def build_before_run(self, **kwargs):
-        self.simulation_project.build(mode=self.mode, build_engine=self.build_engine)
+        build_simulation_project_before_run(self.simulation_project, self.mode, self.build_engine, dry_run=kwargs.get("dry_run", False), output_stream=kwargs.get("output_stream"))
 
     def run_protected(self, build=None, **kwargs):
         will_build = build if build is not None else self.build
@@ -246,7 +246,7 @@ class MultipleSimulationUpdateTasks(MultipleUpdateTasks):
         return ((self.simulation_project.get_name() + " ") if self.simulation_project else "") + super().get_description()
 
     def build_before_run(self, **kwargs):
-        self.simulation_project.build(mode=self.mode, build_engine=self.build_engine)
+        build_simulation_project_before_run(self.simulation_project, self.mode, self.build_engine, dry_run=kwargs.get("dry_run", False), output_stream=kwargs.get("output_stream"))
 
     def run_protected(self, build=None, **kwargs):
         will_build = build if build is not None else self.build

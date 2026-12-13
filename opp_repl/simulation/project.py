@@ -1114,7 +1114,8 @@ class SimulationProject:
         ini_paths = [f for f in itertools.chain.from_iterable(map(lambda g: glob.glob(g, recursive=True), ini_path_globs)) if os.path.isfile(f)]
         if build is None:
             build = get_default_build_argument()
-        if build:
+        # a dry run builds nothing: the tasks say what they would build
+        if build and not kwargs.get("dry_run"):
             self.build(mode=mode, build_engine=build_engine)
         if concurrent:
             pool = multiprocessing.pool.ThreadPool(get_num_jobs())

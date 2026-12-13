@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Tests the options of the commands that the project's settings do not give: the number of jobs (``-j``) and the
-fingerprint store of one command (``--store``).
+Tests the options of the commands that the project's settings do not give: the number of jobs (``-j``), the
+fingerprint store of one command (``--store``), and that a dry run (``--dry-run``) builds nothing.
 
 The tests build and run no simulation.
 """
@@ -27,6 +27,8 @@ util = importlib.import_module("opp_repl.common.util")
 main = importlib.import_module("opp_repl.main")
 store_module = importlib.import_module("opp_repl.test.fingerprint.store")
 formats = importlib.import_module("opp_repl.test.fingerprint.formats")
+fingerprint_task = importlib.import_module("opp_repl.test.fingerprint.task")
+simulation_task_module = importlib.import_module("opp_repl.simulation.task")
 
 _PACKAGE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -158,6 +160,41 @@ class StoreOptionTestCase(unittest.TestCase):
         kwargs = {"mode": "debug"}
         main.apply_store_argument(kwargs, self.project)
         self.assertEqual((kwargs, self.project.fingerprint_store), ({"mode": "debug"}, ["simulations.yaml", "simulations_d2d.yaml"]))
+
+class DryRunTestCase(unittest.TestCase):
+    """--dry-run shows what a command would do: it builds nothing, neither to collect the configs nor before the tasks."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        os.makedirs(os.path.join(folder.name, "examples", "x"))
+        with open(os.path.join(folder.name, "examples", "x", "omnetpp.ini"), "w") as file:
+            file.write("[General]\nnetwork = N\nsim-time-limit = 1s\n")
+        self.project = SimulationProject(name="dry_run_test", root_folder=folder.name, ini_file_folders=["examples"],
+                                         test_parameters={"fingerprint": {"store": [os.path.join(folder.name, "store.json")]}})
+        self.builds = []
+        patcher = unittest.mock.patch.object(self.project, "build", lambda **kwargs: self.builds.append(kwargs))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def check(self, get_tasks):
+        output_stream = io.StringIO()
+        # a command gives the same arguments to both
+        kwargs = dict(simulation_project=self.project, mode="debug", build=True, dry_run=True, concurrent=False)
+        tasks = get_tasks(**kwargs)
+        results = tasks.run(output_stream=output_stream, **kwargs)
+        self.assertEqual(self.builds, [])
+        self.assertEqual(output_stream.getvalue().count("Would build dry_run_test in debug mode"), 1)
+        # nothing ran
+        self.assertEqual({result.result for result in results.results}, {"SKIP"})
+
+    def test_the_fingerprint_tests(self):
+        self.check(lambda **kwargs: fingerprint_task.get_fingerprint_test_tasks(stored_only=False, **kwargs))
+
+    def test_the_fingerprint_update(self):
+        self.check(lambda **kwargs: fingerprint_task.get_update_correct_fingerprint_tasks(stored_only=False, **kwargs))
+
+    def test_the_simulations(self):
+        self.check(simulation_task_module.get_simulation_tasks)
 
 if __name__ == "__main__":
     unittest.main()

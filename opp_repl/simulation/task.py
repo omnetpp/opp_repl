@@ -752,7 +752,7 @@ class MultipleSimulationTasks(MultipleTasks):
         return super().run(run_unbounded=run_unbounded, **kwargs)
 
     def build_before_run(self, **kwargs):
-        self.simulation_project.build(mode=self.mode, build_engine=self.build_engine)
+        build_simulation_project_before_run(self.simulation_project, self.mode, self.build_engine, dry_run=kwargs.get("dry_run", False), output_stream=kwargs.get("output_stream"))
 
     def run_protected(self, build=None, **kwargs):
         # The build decision is settled at this layer — either we build here
@@ -767,6 +767,15 @@ class MultipleSimulationTasks(MultipleTasks):
 
     def get_parameters_string(self, **kwargs):
         return ""
+
+def build_simulation_project_before_run(simulation_project, mode, build_engine, dry_run=False, output_stream=None):
+    """
+    Builds the project before a list of tasks runs; a dry run builds nothing, and says what it would build.
+    """
+    if dry_run:
+        print(f"Would build {simulation_project.name} in {mode} mode", file=output_stream or sys.stdout)
+    else:
+        simulation_project.build(mode=mode, build_engine=build_engine)
 
 def get_simulation_tasks(simulation_project=None, simulation_configs=None, mode=None, debug=None, break_at_event_number=None, break_at_matching_event=None, run_number=None, run_number_filter=None, exclude_run_number_filter=None, sim_time_limit=None, cpu_time_limit=None, bounded_filter=None, concurrent=True, expected_num_tasks=None, simulation_task_class=SimulationTask, multiple_simulation_tasks_class=MultipleSimulationTasks, **kwargs):
     """
