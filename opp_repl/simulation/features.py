@@ -111,12 +111,12 @@ def get_disabled_feature_folders(simulation_project):
 
 
 def _read_ned_folder_package(simulation_project, ned_folder):
-    """The package declared by ``<ned_folder>/package.ned`` (e.g.
-    ``inet.showcases``), ``""`` if the file exists but declares the root
-    package, or ``None`` if there is no ``package.ned``."""
+    """The package of a NED folder, as OMNeT++ determines it: the package declared by ``<ned_folder>/package.ned``
+    (e.g. ``inet.showcases``), or ``""``, the root package, if there is no ``package.ned`` or it declares no
+    package."""
     path = simulation_project.get_full_path(os.path.join(ned_folder, "package.ned"))
     if not os.path.exists(path):
-        return None
+        return ""
     with open(path, encoding="utf-8") as fh:
         for line in fh:
             m = re.match(r"\s*package\s+([\w.]+)\s*;", line)
@@ -133,6 +133,10 @@ def get_disabled_feature_by_config_folder(simulation_project):
     build), this maps each disabled feature's ``nedPackages`` to their real NED folder -- e.g.
     ``inet.showcases.visualizer.osg`` -> ``showcases/visualizer/osg`` -- because a config in such a folder cannot
     run: the NED of its network is not built. A folder of two features names the first.
+
+    A package belongs to the NED folders with the longest package that holds it (``inet.showcases`` wins over the
+    root package of ``src``). If several NED folders have that package (a package can span NED folders), it goes to
+    each of them that has its folder, or to the first of them if none has.
     """
     _, features = _parse_oppfeatures(simulation_project)
     if not features:
@@ -144,23 +148,20 @@ def get_disabled_feature_by_config_folder(simulation_project):
             disabled_packages.extend((package, f.id) for package in f.ned_packages)
     if not disabled_packages:
         return {}
-    ned_folder_base = {}
-    for ned_folder in simulation_project.ned_folders:
-        pkg = _read_ned_folder_package(simulation_project, ned_folder)
-        if pkg is not None:
-            ned_folder_base[ned_folder] = pkg
+    ned_folder_base = {ned_folder: _read_ned_folder_package(simulation_project, ned_folder) for ned_folder in simulation_project.ned_folders}
     feature_by_folder = {}
     for dp, feature_id in disabled_packages:
-        # Map the package to a folder via the NED folder with the longest
-        # base-package prefix (e.g. "inet.showcases" wins over "inet").
-        best_folder = best_base = None
-        for ned_folder, base in ned_folder_base.items():
-            if dp == base or (base and dp.startswith(base + ".")):
-                if best_base is None or len(base) > len(best_base):
-                    best_folder, best_base = ned_folder, base
-        if best_folder is not None:
-            sub = dp[len(best_base):].lstrip(".").replace(".", "/")
-            feature_by_folder.setdefault(os.path.join(best_folder, sub) if sub else best_folder, feature_id)
+        # the NED folders whose package holds the package; the root package holds every package
+        bases = {ned_folder: base for ned_folder, base in ned_folder_base.items() if base == "" or dp == base or dp.startswith(base + ".")}
+        if not bases:
+            continue
+        longest = max(len(base) for base in bases.values())
+        # normpath: the NED folder "." gives "examples/b", not "./examples/b", which no working directory matches
+        folders = [os.path.normpath(os.path.join(ned_folder, dp[len(base):].lstrip(".").replace(".", "/")))
+                   for ned_folder, base in bases.items() if len(base) == longest]
+        existing_folders = [folder for folder in folders if os.path.isdir(simulation_project.get_full_path(folder))]
+        for folder in existing_folders or folders[:1]:
+            feature_by_folder.setdefault(folder, feature_id)
     return feature_by_folder
 
 
