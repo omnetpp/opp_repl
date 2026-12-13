@@ -23,7 +23,7 @@ class SimulationConfig:
     Represents a simulation config from an INI file under a working directory in a specific simulation project.
     """
 
-    def __init__(self, simulation_project, working_directory, ini_file="omnetpp.ini", config="General", num_runs=1, sim_time_limit=None, cpu_time_limit=None, real_time_limit=None, bounded=False, abstract=False, emulation=False, expected_result="DONE", user_interface="Cmdenv", description=None, record_eventlog=False, disabled_feature=None):
+    def __init__(self, simulation_project, working_directory, ini_file="omnetpp.ini", config="General", num_runs=1, sim_time_limit=None, cpu_time_limit=None, real_time_limit=None, bounded=False, abstract=False, emulation=False, expected_result="DONE", user_interface="Cmdenv", description=None, record_eventlog=False, disabled_feature=None, num_runs_error=None):
         """
         Initializes a new simulation config.
 
@@ -80,6 +80,11 @@ class SimulationConfig:
             disabled_feature (string or None):
                 The id of the disabled feature whose folder holds the working directory, or None. A simulation of
                 such a config is SKIPped: the NED of its network is not built.
+
+            num_runs_error (string or None):
+                Why the runs of the config cannot be counted, for example the error message of opp_run for a config
+                that extends a config that does not exist, or None. Such a config has one run (``num_runs`` is 1),
+                whose simulation gives ERROR with this reason without running.
         """
         self.simulation_project = simulation_project
         self.working_directory = working_directory
@@ -97,6 +102,7 @@ class SimulationConfig:
         self.description = description
         self.record_eventlog = record_eventlog
         self.disabled_feature = disabled_feature
+        self.num_runs_error = num_runs_error
 
     def get_key(self):
         """Identifies this simulation config independently of the simulation project it belongs to."""

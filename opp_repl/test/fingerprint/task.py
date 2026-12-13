@@ -695,6 +695,10 @@ class FingerprintUpdateTask(SimulationUpdateTask):
         if simulation_task_result.result == "SKIP":
             # the simulation did not run, for example because its feature is disabled: nothing to record
             return FingerprintUpdateTaskResult(task=self, simulation_task_result=simulation_task_result, result="SKIP", expected_result="SKIP", reason=simulation_task_result.reason)
+        if simulation_task_result.subprocess_result is None:
+            # the simulation did not run, for example because the runs of its config cannot be counted: no value to record
+            return FingerprintUpdateTaskResult(task=self, simulation_task_result=simulation_task_result, result=simulation_task_result.result, expected_result=expected_result,
+                                               reason=simulation_task_result.reason, error_message=simulation_task_result.error_message)
         if get_time_limit_error_reason(simulation_task_result):
             return FingerprintUpdateTaskResult(task=self, simulation_task_result=simulation_task_result, result="ERROR", expected_result=expected_result, reason=get_time_limit_error_reason(simulation_task_result),
                                                error_message="the run stopped before its sim-time-limit " + str(self.simulation_task.sim_time_limit))

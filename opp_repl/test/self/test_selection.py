@@ -949,7 +949,7 @@ class SelectionTestCase(unittest.TestCase):
         from opp_repl.simulation.project import SimulationProject
         write_files(self.root, {"examples/eventlog.ini": "[General]\nnetwork = N\nrecord-eventlog = true\n[Config A]\n[Config B]\nrecord-eventlog = false\n"
                                                          "[Config C]\nextends = B\n[Config D]\nrecord-eventlog = ${e=false,true}\n"})
-        project = types.SimpleNamespace(get_num_runs_in_configs=lambda ini_path, configs, mode: {config: 1 for config in configs}, get_full_path=lambda path: os.path.join(self.root, path),
+        project = types.SimpleNamespace(get_num_runs_in_configs=lambda ini_path, configs, mode, errors=None: {config: 1 for config in configs}, get_full_path=lambda path: os.path.join(self.root, path),
                                         emulation_working_directory_filter=None)
         configs = SimulationProject.collect_ini_file_simulation_configs(project, os.path.join(self.root, "examples/eventlog.ini"))
         self.assertEqual({config.config: config.record_eventlog for config in configs}, {"General": True, "A": True, "B": False, "C": False, "D": True})

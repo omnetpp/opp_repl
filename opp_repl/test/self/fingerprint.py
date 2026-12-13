@@ -91,6 +91,30 @@ def _raise_file_not_found(**kwargs):
     # what subprocess raises for a working directory that does not exist
     raise FileNotFoundError(2, "No such file or directory")
 
+class ConfigWhoseRunsCannotBeCountedTestCase(unittest.TestCase):
+    """A config whose runs opp_run cannot count, for example because it extends a config that does not exist."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        simulation_project = SimulationProject(name="fingerprint_test", root_folder=folder.name)
+        simulation_config = SimulationConfig(simulation_project, "examples/x", config="C", sim_time_limit="5s", num_runs_error="<!> Error: No such config: Missing\n")
+        self.simulation_task = SimulationTask(simulation_config=simulation_config, run_number=0, sim_time_limit="5s", build=False)
+        self.reason = "Cannot count the runs of the config: <!> Error: No such config: Missing"
+
+    def test_the_simulation_gives_error_with_the_error_of_opp_run(self):
+        result = self.simulation_task.run(output_stream=io.StringIO())
+        self.assertEqual((result.result, result.reason, result.error_message), ("ERROR", self.reason, "<!> Error: No such config: Missing\n"))
+
+    def test_the_fingerprint_test_gives_error(self):
+        task = fingerprint_task.FingerprintTestTask(simulation_task=self.simulation_task, sim_time_limit="5s", ingredients="tplx", fingerprint=Fingerprint("1111-1111", "tplx"), test_result="PASS")
+        result = task.run(output_stream=io.StringIO())
+        self.assertEqual((result.result, result.expected, result.reason), ("ERROR", False, self.reason))
+
+    def test_the_fingerprint_update_gives_error(self):
+        task = fingerprint_task.FingerprintUpdateTask(simulation_task=self.simulation_task, ingredients_list=["tplx"])
+        result = task.run(output_stream=io.StringIO())
+        self.assertEqual((result.result, result.reason), ("ERROR", self.reason))
+
 class SimulationThatDidNotStartTestCase(unittest.TestCase):
     """A simulation that raised an exception before opp_run started, for example in a working directory that is gone."""
     def setUp(self):

@@ -543,6 +543,11 @@ class SimulationTask(Task):
     def run_protected(self, prepend_args=[], append_args=[],  simulation_runner=None, simulation_runner_class=None, build=None, run_unbounded=False, **kwargs):
         if self.simulation_config.disabled_feature:
             return self.task_result_class(task=self, result="SKIP", expected_result="SKIP", reason="Disabled feature " + self.simulation_config.disabled_feature)
+        if self.simulation_config.num_runs_error:
+            # the reason goes into the reason too, which every kind of test shows, not only into the error message
+            error_message = self.simulation_config.num_runs_error
+            return self.task_result_class(task=self, result="ERROR", expected_result=self.simulation_config.expected_result,
+                                          reason="Cannot count the runs of the config: " + " ".join(error_message.split()), error_message=error_message)
         if not run_unbounded and not self.is_bounded():
             return self.task_result_class(task=self, result="SKIP", expected_result="SKIP", reason="Unbounded simulation")
         if (build if build is not None else self.build):

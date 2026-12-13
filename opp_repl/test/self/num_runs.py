@@ -66,9 +66,9 @@ class NumRunsTestCase(unittest.TestCase):
             file.write(text)
         return path
 
-    def collect(self, ini_path):
+    def collect(self, ini_path, attribute="num_runs"):
         with unittest.mock.patch.object(project_module, "run_command_with_logging", self.run_command):
-            return {config.config: config.num_runs for config in self.project.collect_ini_file_simulation_configs(ini_path, mode="debug")}
+            return {config.config: getattr(config, attribute) for config in self.project.collect_ini_file_simulation_configs(ini_path, mode="debug")}
 
     def test_a_file_without_iterations_has_one_run_in_each_config_and_runs_no_command(self):
         ini_path = self.write_ini("[General]\nnetwork = N\n[Config A]\n[Config B]\nextends = A\n")
@@ -94,10 +94,18 @@ class NumRunsTestCase(unittest.TestCase):
         for config, num_runs in [("General", 3), ("A", 6), ("B", 12)]:
             self.outputs[("-s", "-f", "omnetpp.ini", "-c", config, "-q", "numruns")] = (0, f"{num_runs}\n", "")
         self.outputs[("-s", "-f", "omnetpp.ini", "-c", "C", "-q", "numruns")] = (1, "", "<!> Error: No such config: Missing\n")
-        # only the broken config is left out, as before
-        self.assertEqual(self.collect(ini_path), {"General": 3, "A": 6, "B": 12})
-        self.assertEqual(self.commands, [[self.opp_run, "-s", "-f", "omnetpp.ini", "-a"]] +
-                                        [[self.opp_run, "-l", "project", "-s", "-f", "omnetpp.ini", "-c", config, "-q", "numruns"] for config in ["General", "A", "B", "C"]])
+        # the broken config stays, with one run and the error of opp_run, which its simulation gives
+        self.assertEqual(self.collect(ini_path), {"General": 3, "A": 6, "B": 12, "C": 1})
+        self.assertEqual(self.collect(ini_path, "num_runs_error"), {"General": None, "A": None, "B": None, "C": "<!> Error: No such config: Missing"})
+        self.assertEqual(self.commands, ([[self.opp_run, "-s", "-f", "omnetpp.ini", "-a"]] +
+                                         [[self.opp_run, "-l", "project", "-s", "-f", "omnetpp.ini", "-c", config, "-q", "numruns"] for config in ["General", "A", "B", "C"]]) * 2)
+
+    def test_without_opp_run_every_config_of_the_file_stays_with_the_error(self):
+        ini_path = self.write_ini(ITERATION_INI)
+        os.remove(self.opp_run)
+        self.assertEqual(self.collect(ini_path), {"General": 1, "A": 1, "B": 1})
+        self.assertEqual(self.collect(ini_path, "num_runs_error"), {"General": "opp_run not found", "A": "opp_run not found", "B": "opp_run not found"})
+        self.assertEqual(self.commands, [])
 
     def test_a_single_config(self):
         ini_path = self.write_ini(ITERATION_INI)

@@ -96,10 +96,17 @@ additional run-number filtering.  See [Simulation tasks](tasks.md) for details.
 ## Number of runs
 
 The number of runs is determined from iteration variables (e.g.
-`${x=1,2,3}`) and `repeat=N` in the INI file.  opp_repl first tries to
-parse the INI file with OMNeT++'s Python bindings; if that fails (e.g.
-because the config uses a custom `configuration-class`), it falls back to
-running `opp_run -q numruns` as a subprocess.
+`${x=1,2,3}`) and `repeat=N` in the INI file.  A file without them has one
+run in each config.  Otherwise one `opp_run -s -f <ini> -a` counts the runs
+of all configs of the file, with the project's libraries only if the file
+sets a `configuration-class`.  If that fails, for example because one
+config extends a config that does not exist, each config is counted on its
+own with `opp_run -q numruns`.
+
+A config whose runs cannot be counted is not left out: it gets one run,
+whose simulation gives ERROR without running, with the reason, for example
+`Cannot count the runs of the config: <!> Error: No such config: Missing`.
+The config's `num_runs_error` holds the reason.
 
 ## Cleaning results
 
