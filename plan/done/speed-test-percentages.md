@@ -1,6 +1,6 @@
 # Percentages in the report of the speed tests
 
-> **Status:** in work · **Owner:** opp_repl, and one step of the speed workflow of INET
+> **Status:** done · **Owner:** opp_repl, and one step of the speed workflow of INET
 
 ## Why
 
@@ -32,9 +32,19 @@ much smaller: two nights with the same commit differ by 0.02 % or less for each 
 
 - [x] 1. opp_repl: the percentage of each test, also of a PASS, and of the suite, in the text output
   and in the result file; self tests and `doc/`.
-- [ ] 2. INET: the summary page of the GitHub run shows the suite numbers and a table of the failed
+- [x] 2. INET: the summary page of the GitHub run shows the suite numbers and a table of the failed
   tests, with the largest change first. It reads the new fields of the result file, so step 1 must be
   on the branch `github_ci` first.
+
+## Checks
+
+- The measured and the stored numbers of the INET runs of 12-09 and 12-14, put through
+  `run_speed_tests()` with stub simulations, give the same verdict for each test as on GitHub, and
+  the percentages of the table above.
+- The step of the workflow ran locally in a fresh workspace, also without a result file and with
+  tests that have no measurement.
+- No real simulation ran for this change: the local kernel did not permit the instruction counter
+  (`perf_event_paranoid` 4). The first nightly run after the landing is the first complete check.
 
 ## Not in this plan
 
