@@ -85,7 +85,8 @@ run_speed_tests(simulation_project=inet_project,
 in `r.results` is a `SimulationTestTaskResult` with:
 
 - **`result`** — `"PASS"`, `"FAIL"`, `"SKIP"`, `"ERROR"`, or `"CANCEL"`
-- **`reason`** — on `FAIL`, explains whether the instruction count was too large or too small relative to the baseline; on `ERROR`, for example that the store has no measurement of the run
+- **`reason`** — on `PASS` and `FAIL`, the difference from the baseline as a percentage, where a positive number means more instructions; on `FAIL` also the limit and the two numbers; on `ERROR`, for example that the store has no measurement of the run
+- **`relative_error`** — the same difference as a number, for example 0.05 for 5 % more instructions; `None` without a measurement or a stored number
 
 A test **fails** when the relative difference between the measured and the
 stored CPU instruction count exceeds the limit `max_relative_error` (default
@@ -94,8 +95,22 @@ stored CPU instruction count exceeds the limit `max_relative_error` (default
 ```python
 r0 = r.results[0]
 print(r0.result)   # "PASS" or "FAIL"
-print(r0.reason)   # e.g. "Number of CPU instructions is too large: 1234567 > 1000000"
+print(r0.reason)   # e.g. "CPU instructions +23.46 %, limit 10 %: 1234567, baseline 1000000"
 ```
+
+The summary of several tests also shows how the complete suite changed:
+
+```
+222 TOTAL, 188 PASS, 34 FAIL (unexpected) in 45.518, CPU instructions +1.13 % (geometric mean), +1.56 % (total)
+```
+
+- **geometric mean** (`r.mean_relative_error`) — the geometric mean of the ratios of the measured
+  and the stored numbers.  Each test has the same weight, so this is the main number.  It can show
+  a change of many simulations that is below the limit of each test.
+- **total** (`r.total_relative_error`) — the difference of the sums.  The long simulations decide it.
+
+The two numbers leave out a test that has no measurement or no stored number.  The summary then also
+says how many tests were measured.  The numbers have no effect on the result of the tests.
 
 Re-running and filtering works like other test types:
 
@@ -157,7 +172,9 @@ opp_run_speed_tests --load "/home/user/workspace/inet/inet.opp" -p inet
 
 With `--result-file results.json`, the test also writes the measured and the
 stored number of instructions of each run, as `num_cpu_instructions` and
-`expected_num_cpu_instructions`.
+`expected_num_cpu_instructions`, with `relative_error` and the limit
+`max_relative_error`.  The complete run has `mean_relative_error` and
+`total_relative_error`.
 
 ## Repeatable Measurements
 

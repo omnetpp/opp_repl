@@ -1,4 +1,5 @@
 import logging
+import math
 
 from opp_repl.simulation import *
 from opp_repl.test.simulation import *
@@ -14,6 +15,11 @@ _speed_test_append_args = ["-s", "-S", "--measure-cpu-usage=true",
                            *no_result_files_append_args,
                            "--vector-recording=false", "--scalar-recording=false", "--bin-recording=false", "--param-recording=false"]
 
+def _format_relative_error(relative_error):
+    """Returns the relative error as a percentage with a sign, for example ``+1.13 %``."""
+    # + 0.0 makes 0.0 of the -0.0 that a small negative value gives
+    return f"{round(100 * relative_error, 2) + 0.0:+.2f} %"
+
 class SpeedTestTaskResult(SimulationTestTaskResult):
     """Result of a speed test task.
 
@@ -23,23 +29,30 @@ class SpeedTestTaskResult(SimulationTestTaskResult):
     Attributes:
         num_cpu_instructions (int): Measured CPU instruction count.
         expected_num_cpu_instructions (int): Baseline CPU instruction count.
+        max_relative_error (float): The limit of the verdict.
     """
 
     # a failed simulation, a dry run or a cancel gives no measurement
     num_cpu_instructions = None
     expected_num_cpu_instructions = None
+    max_relative_error = None
+
+    @property
+    def relative_error(self):
+        """The signed difference from the baseline relative to the baseline, for example 0.05 for 5 % more instructions, or None without a measurement or a baseline."""
+        if self.num_cpu_instructions is None or self.expected_num_cpu_instructions is None:
+            return None
+        return (self.num_cpu_instructions - self.expected_num_cpu_instructions) / self.expected_num_cpu_instructions
 
     def _compute_verdict(self, max_relative_error=0.1):
         """Compute result and reason from stored instruction counts."""
-        if (self.num_cpu_instructions - self.expected_num_cpu_instructions) / self.expected_num_cpu_instructions > max_relative_error:
+        self.max_relative_error = max_relative_error
+        self.reason = f"CPU instructions {_format_relative_error(self.relative_error)}"
+        if abs(self.relative_error) > max_relative_error:
             self.result = "FAIL"
-            self.reason = f"Number of CPU instructions is too large: {self.num_cpu_instructions} > {self.expected_num_cpu_instructions}"
-        elif (self.expected_num_cpu_instructions - self.num_cpu_instructions) / self.expected_num_cpu_instructions > max_relative_error:
-            self.result = "FAIL"
-            self.reason = f"Number of CPU instructions is too small: {self.num_cpu_instructions} < {self.expected_num_cpu_instructions}"
+            self.reason += f", limit {100 * max_relative_error:g} %: {self.num_cpu_instructions}, baseline {self.expected_num_cpu_instructions}"
         else:
             self.result = "PASS"
-            self.reason = None
         self.expected = self.expected_result == self.result
         self.color = self.possible_result_colors[self.possible_results.index(self.result)]
 
@@ -61,7 +74,47 @@ class SpeedTestTaskResult(SimulationTestTaskResult):
         return new_result
 
     def to_dict(self):
-        return dict(super().to_dict(), num_cpu_instructions=self.num_cpu_instructions, expected_num_cpu_instructions=self.expected_num_cpu_instructions)
+        return dict(super().to_dict(), num_cpu_instructions=self.num_cpu_instructions, expected_num_cpu_instructions=self.expected_num_cpu_instructions,
+                    relative_error=self.relative_error, max_relative_error=self.max_relative_error)
+
+class MultipleSpeedTestTaskResults(MultipleTestTaskResults):
+    """
+    Results of multiple speed test tasks, with the relative error of the whole suite.
+
+    The two numbers of the suite leave out the results that have no measurement or no baseline.
+    """
+
+    def get_measured_results(self):
+        """Returns the results that have a measurement and a baseline."""
+        return [result for result in self.results if result.relative_error is not None]
+
+    @property
+    def mean_relative_error(self):
+        """The geometric mean of the ratios of the measured and the baseline instruction counts, minus 1; each test has the same weight. None if no test has a measurement."""
+        measured_results = self.get_measured_results()
+        if not measured_results:
+            return None
+        return math.exp(math.fsum(math.log1p(result.relative_error) for result in measured_results) / len(measured_results)) - 1
+
+    @property
+    def total_relative_error(self):
+        """The relative error of the sum of the instruction counts; a long simulation has a large weight. None if no test has a measurement."""
+        measured_results = self.get_measured_results()
+        if not measured_results:
+            return None
+        return sum(result.num_cpu_instructions for result in measured_results) / sum(result.expected_num_cpu_instructions for result in measured_results) - 1
+
+    def get_summary(self):
+        summary = super().get_summary()
+        num_measured_results = len(self.get_measured_results())
+        # the summary of a single result is its description, which has the percentage
+        if len(self.results) == 1 or num_measured_results == 0:
+            return summary
+        return summary + f", CPU instructions {_format_relative_error(self.mean_relative_error)} (geometric mean), {_format_relative_error(self.total_relative_error)} (total)" + \
+               (f" of {num_measured_results} measured" if num_measured_results != len(self.results) else "")
+
+    def to_dict(self):
+        return dict(super().to_dict(), mean_relative_error=self.mean_relative_error, total_relative_error=self.total_relative_error)
 
 class SpeedTestTask(SimulationTestTask):
     def __init__(self, expected_num_cpu_instructions=None, max_relative_error=0.1, task_result_class=SpeedTestTaskResult, **kwargs):
@@ -93,7 +146,7 @@ def get_speed_test_tasks(mode="profile", run_number=None, baseline_simulation_pr
         simulation_config = simulation_task.simulation_config
         expected_num_cpu_instructions = speed_measurement_store.find_num_cpu_instructions(working_directory=simulation_config.working_directory, ini_file=simulation_config.ini_file, config=simulation_config.config, run_number=simulation_task.run_number)
         tasks.append(SpeedTestTask(simulation_task=simulation_task, expected_num_cpu_instructions=expected_num_cpu_instructions, **dict(kwargs, simulation_project=simulation_project, mode=mode)))
-    return MultipleSimulationTestTasks(tasks=tasks, **dict(kwargs, simulation_project=simulation_project, mode=mode))
+    return MultipleSimulationTestTasks(tasks=tasks, multiple_task_results_class=MultipleSpeedTestTaskResults, **dict(kwargs, simulation_project=simulation_project, mode=mode))
 get_speed_test_tasks.__signature__ = combine_signatures(get_speed_test_tasks, get_simulation_tasks)
 
 def run_speed_tests(**kwargs):

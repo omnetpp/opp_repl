@@ -302,7 +302,12 @@ post-run re-evaluation with a different tolerance:
 ```python
 tr.num_cpu_instructions           # measured during this run
 tr.expected_num_cpu_instructions  # from the speed store baseline
+tr.relative_error                 # their signed relative difference, for example 0.05 for 5 % more
 ```
+
+The `MultipleSpeedTestTaskResults` wrapper has the numbers of the complete
+suite, `mean_relative_error` and `total_relative_error`.  See
+[Speed tests](speed_tests.md#understanding-the-test-result).
 
 The `recheck()` method returns a **new** result with a different tolerance:
 

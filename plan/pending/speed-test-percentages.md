@@ -30,7 +30,7 @@ much smaller: two nights with the same commit differ by 0.02 % or less for each 
 
 ## Steps
 
-- [ ] 1. opp_repl: the percentage of each test, also of a PASS, and of the suite, in the text output
+- [x] 1. opp_repl: the percentage of each test, also of a PASS, and of the suite, in the text output
   and in the result file; self tests and `doc/`.
 - [ ] 2. INET: the summary page of the GitHub run shows the suite numbers and a table of the failed
   tests, with the largest change first. It reads the new fields of the result file, so step 1 must be
