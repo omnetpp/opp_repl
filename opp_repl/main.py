@@ -146,7 +146,7 @@ def _fingerprint_extra_args(parser):
     parser.add_argument("--ingredients", action="append", dest="ingredients_list", default=None, metavar="INGREDIENTS", help="the fingerprint ingredients to use, for example tplx or ~tND; can be specified multiple times (default: the project's ingredients, else all known ones)")
     parser.add_argument("--stored-only", action="store_true", default=None, help="use only the runs that have a stored fingerprint (the default of most projects)")
     parser.add_argument("--no-stored-only", dest="stored_only", action="store_false", help="use every selected run; an update inserts the fingerprints that the store does not hold")
-    parser.add_argument("--append-args", nargs=argparse.REMAINDER, default=None, metavar="ARGS", help="pass all following arguments to opp_run, for example --append-args --fingerprint-modules='**.host[0].**'; must be the last option")
+    parser.add_argument("-a", "--append-args", nargs=argparse.REMAINDER, default=None, metavar="ARGS", help="pass all following arguments to opp_run, for example -a --fingerprint-modules='**.host[0].**'; must be the last option")
 
 def _test_map_records_extra_args(parser):
     parser.add_argument("--test-map-records", default=None, metavar="FOLDER", help="write the record of each run for the test map into this folder (one folder for each run), and the profile of each run into the profile pool; needs -m coverage")

@@ -313,8 +313,8 @@ Both commands also take these options:
   project's; give the option once for each ingredient string.
 - `--stored-only` and `--no-stored-only` — use only the runs with a stored
   fingerprint, or every selected run (see the update result above).
-- `--append-args ARGS...` — pass all following arguments to `opp_run`, for
-  example `--append-args --fingerprint-modules='**.host[0].**'` to find the
+- `-a`, `--append-args ARGS...` — pass all following arguments to `opp_run`, for
+  example `-a --fingerprint-modules='**.host[0].**'` to find the
   module where a fingerprint changes.  It must be the last option.
 - `--split-count N --split-index I` — run only slice `I` of `N`, for a CI
   matrix (see [Tasks](tasks.md#running-multiple-tasks)).
